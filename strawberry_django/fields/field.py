@@ -76,7 +76,10 @@ if TYPE_CHECKING:
 
     from graphql.pyutils import AwaitableOrValue
     from strawberry import BasePermission
-    from strawberry.extensions.field_extension import SyncExtensionResolver
+    from strawberry.extensions.field_extension import (
+        AsyncExtensionResolver,
+        SyncExtensionResolver,
+    )
     from strawberry.relay.types import NodeIterableType
     from strawberry.types.arguments import StrawberryArgument
     from strawberry.types.base import WithStrawberryObjectDefinition
@@ -652,13 +655,12 @@ class StrawberryOffsetPaginatedExtension(FieldExtension):
         **kwargs: Any,
     ) -> Any:
         assert self.paginated_type is not None
-        forwarded_kwargs = dict(kwargs)
-        if "pagination" not in forwarded_kwargs:
-            forwarded_kwargs["pagination"] = pagination
-        if "order" not in forwarded_kwargs:
-            forwarded_kwargs["order"] = order
-        if "filters" not in forwarded_kwargs:
-            forwarded_kwargs["filters"] = filters
+        forwarded_kwargs = self._get_forwarded_kwargs(
+            pagination=pagination,
+            order=order,
+            filters=filters,
+            **kwargs,
+        )
         # `filters`/`order`/`pagination` are forwarded to the inner resolver (above)
         # so field extensions and custom resolvers can access them (see #853/#854).
         # The inner resolver already applies them via ``get_queryset_hook`` ->
@@ -701,6 +703,53 @@ class StrawberryOffsetPaginatedExtension(FieldExtension):
             pagination=pagination,
             **kwargs,
         )
+
+    async def resolve_async(
+        self,
+        next_: AsyncExtensionResolver,
+        source: Any,
+        info: Info,
+        *,
+        pagination: OffsetPaginationInput | None = None,
+        order: WithStrawberryObjectDefinition | None = None,
+        filters: WithStrawberryObjectDefinition | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        # Used when the field is async, e.g. when an async-only extension such
+        # as a permission with an async `has_permission` is applied to it.
+        assert self.paginated_type is not None
+        forwarded_kwargs = self._get_forwarded_kwargs(
+            pagination=pagination,
+            order=order,
+            filters=filters,
+            **kwargs,
+        )
+        queryset = await await_maybe(next_(source, info, **forwarded_kwargs))
+        return await await_maybe(
+            self.paginated_type.resolve_paginated(
+                queryset,
+                info=info,
+                pagination=pagination,
+                **kwargs,
+            )
+        )
+
+    @staticmethod
+    def _get_forwarded_kwargs(
+        *,
+        pagination: OffsetPaginationInput | None,
+        order: WithStrawberryObjectDefinition | None,
+        filters: WithStrawberryObjectDefinition | None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        forwarded_kwargs = dict(kwargs)
+        if "pagination" not in forwarded_kwargs:
+            forwarded_kwargs["pagination"] = pagination
+        if "order" not in forwarded_kwargs:
+            forwarded_kwargs["order"] = order
+        if "filters" not in forwarded_kwargs:
+            forwarded_kwargs["filters"] = filters
+        return forwarded_kwargs
 
 
 @overload
