@@ -61,10 +61,11 @@ class DjangoListConnection(relay.ListConnection[relay.NodeType]):
     def total_count(self) -> int | None:
         assert self.nodes is not None
 
-        try:
-            return self.edges[0].node._strawberry_total_count  # type: ignore
-        except (IndexError, AttributeError):
-            pass
+        if not (isinstance(self.nodes, models.QuerySet) and self.nodes.query.distinct):
+            try:
+                return self.edges[0].node._strawberry_total_count  # type: ignore
+            except (IndexError, AttributeError):
+                pass
 
         if isinstance(self.nodes, models.QuerySet):
             total_count = get_cached_total_count(self.nodes)
@@ -128,7 +129,7 @@ class DjangoListConnection(relay.ListConnection[relay.NodeType]):
                         **kwargs,
                     )
 
-                if _should_optimize_total_count(info):
+                if _should_optimize_total_count(info) and not nodes.query.distinct:
                     nodes = nodes.annotate(
                         _strawberry_total_count=models.Window(
                             expression=models.Count(1), partition_by=None
