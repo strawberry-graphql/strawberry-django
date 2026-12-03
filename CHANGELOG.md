@@ -1,6 +1,96 @@
 CHANGELOG
 =========
 
+0.99.0 - 2026-11-28
+-------------------
+
+Add a `queryset` argument to `strawberry_django.field`, `strawberry_django.connection` and
+`strawberry_django.offset_paginated`, to retrieve the objects of a query from a custom queryset
+instead of the model's default manager:
+
+```python
+@strawberry.type
+class Query:
+    available_fruits: list[Fruit] = strawberry_django.field(
+        queryset=models.Fruit.objects.filter(available=True),
+    )
+    available_fruits_connection: DjangoListConnection[Fruit] = (
+        strawberry_django.connection(
+            queryset=models.Fruit.objects.filter(available=True),
+        )
+    )
+```
+
+The type's `get_queryset`, permissions, filters, ordering, pagination and the optimizer are applied on
+top of it, and a copy of it is used for each request. Fields of model types and fields with a resolver
+can't define a `queryset`.
+
+This release was contributed by [@officialasishkumar](https://github.com/officialasishkumar) in [#999](https://github.com/strawberry-graphql/strawberry-django/pull/999)
+
+0.98.0 - 2026-11-28
+-------------------
+
+Add a `with_global_perms` argument to `HasSourcePerm` and `HasRetvalPerm`, mirroring the `accept_global_perms` option
+of django-guardian's `get_objects_for_user`.
+
+By default, a user with a global (model-level) permission passes object permission checks for every object, as
+before. With `with_global_perms=False`, only the permissions assigned for the objects themselves (e.g. through
+django-guardian, directly or through the user's groups) are considered, both when checking a single object and
+when filtering lists, connections and paginated results.
+
+```python
+@strawberry.type
+class Query:
+    projects: list[ProjectType] = strawberry_django.field(
+        extensions=[HasRetvalPerm("projects.view_project", with_global_perms=False)],
+    )
+```
+
+`strawberry_django.utils.query.filter_for_user` also accepts the new argument.
+
+This release was contributed by [@officialasishkumar](https://github.com/officialasishkumar) in [#992](https://github.com/strawberry-graphql/strawberry-django/pull/992)
+
+0.97.0 - 2026-11-22
+-------------------
+
+`strawberry.auto` now resolves subclasses of mapped model fields to the type of their closest mapped base
+class, instead of raising `NotImplementedError`. Custom fields like the ones below no longer need to be
+added to `field_type_map`:
+
+```python
+class LowercaseCharField(models.CharField): ...
+
+
+class MyAutoField(models.BigAutoField): ...
+
+
+class MyModel(models.Model):
+    id = MyAutoField(primary_key=True)  # resolves to `ID`
+    name = LowercaseCharField(max_length=50)  # resolves to `str`
+```
+
+This applies to types, inputs, filters, `ArrayField` base fields and `GeneratedField` output fields.
+An entry for the subclass itself in `field_type_map` still takes precedence.
+
+This release was contributed by [@officialasishkumar](https://github.com/officialasishkumar) in [#995](https://github.com/strawberry-graphql/strawberry-django/pull/995)
+
+0.96.5 - 2026-11-22
+-------------------
+
+Fix custom order methods that take a `sequence` argument failing with an `AssertionError`
+when the legacy `order` argument is given through a variable, and every time they are used
+in an `order_type` (through the `ordering` argument). They now receive an empty sequence in
+those cases.
+
+This release was contributed by [@officialasishkumar](https://github.com/officialasishkumar) in [#989](https://github.com/strawberry-graphql/strawberry-django/pull/989)
+
+0.96.4 - 2026-11-22
+-------------------
+
+Isolate `perm_context` during queryset optimization so a parent field's `HasRetvalPerm` does not leak into nested relation prefetch querysets (preventing cross-app `ValueError` errors in mutations and node queries, as well as same-app permission misapplication and early `is_safe` marking).
+
+This release was contributed by [@duhanguler](https://github.com/duhanguler) in [#1001](https://github.com/strawberry-graphql/strawberry-django/pull/1001)
+
 0.96.3 - 2026-11-09
 -------------------
 
