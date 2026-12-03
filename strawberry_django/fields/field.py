@@ -213,10 +213,9 @@ class StrawberryDjangoField(
     def _has_simplify_argument(self) -> bool:
         from .types import DjangoGeometryType
 
+        # Also matches lists of geometries (e.g. an ArrayField of geometries)
         return (
-            self.base_resolver is None
-            and not self.is_list
-            and unwrap_type(self.type) is DjangoGeometryType
+            self.base_resolver is None and unwrap_type(self.type) is DjangoGeometryType
         )
 
     @cached_property

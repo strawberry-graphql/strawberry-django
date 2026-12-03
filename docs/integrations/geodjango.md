@@ -202,6 +202,8 @@ query {
   geometry.
 - The geometry is simplified once, so `wkt`, `ewkt` and `geojson` describe the
   same simplified geometry.
+- Lists of geometries (e.g. an `ArrayField` of geometries) accept it too: each
+  geometry is simplified.
 
 The geometry is simplified in Python with GEOS, so the result is the same on
 every database backend, but the full geometry is still fetched from the

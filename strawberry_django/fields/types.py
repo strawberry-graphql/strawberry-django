@@ -110,6 +110,9 @@ class GeometrySimplifyInput:
         if geom is None:
             return None
 
+        if isinstance(geom, list | tuple):
+            return [self.simplify(g) for g in geom]
+
         return geom.simplify(self.tolerance, preserve_topology=self.preserve_topology)
 
 

@@ -244,3 +244,72 @@ async def test_simplify_async(deferred):
 
     assert not result.errors
     assert result.data == {"geos": [{"polygon": {"wkt": expected.wkt}}]}
+
+
+def _list_geometry_models():
+    from django.contrib.gis.db import models as gis_models
+    from django.contrib.postgres.fields import ArrayField
+
+    class ArrayGeometryModel(gis_models.Model):
+        polygons = ArrayField(gis_models.PolygonField())
+
+        class Meta:
+            app_label = "tests"
+
+    # SpatiaLite can't store arrays, so the list is returned by a property of a
+    # proxy over an existing table
+    class GeosListProxy(models.GeosFieldsModel):
+        class Meta:
+            app_label = "tests"
+            proxy = True
+
+        @property
+        def polygons(self):
+            return [self.polygon, None]
+
+    return ArrayGeometryModel, GeosListProxy
+
+
+if settings.GEOS_IMPORTED:
+    ArrayGeometryModel, GeosListProxy = _list_geometry_models()
+
+
+@use_geometry_type
+def test_simplify_argument_on_array_geometry_fields():
+    @strawberry_django.type(ArrayGeometryModel)
+    class ArrayGeoType:
+        polygons: auto
+
+    @strawberry.type
+    class Query:
+        geos: list[ArrayGeoType] = strawberry_django.field()
+
+    schema = strawberry.Schema(query=Query)
+
+    assert _arguments(schema, "ArrayGeoType", "polygons") == ["simplify"]
+
+
+@pytest.mark.django_db
+@use_geometry_type
+def test_simplify_list_of_geometries():
+    polygon = _circle()
+    models.GeosFieldsModel.objects.create(polygon=polygon)
+    expected = polygon.simplify(0.001, preserve_topology=True)
+
+    @strawberry_django.type(GeosListProxy)
+    class GeoListType:
+        polygons: list[strawberry_django.DjangoGeometryType | None] = (
+            strawberry_django.field()
+        )
+
+    @strawberry.type
+    class Query:
+        geos: list[GeoListType] = strawberry_django.field()
+
+    result = strawberry.Schema(query=Query).execute_sync(
+        "{ geos { polygons(simplify: { tolerance: 0.001 }) { wkt } } }"
+    )
+
+    assert not result.errors
+    # Each geometry is simplified, null items are kept
+    assert result.data == {"geos": [{"polygons": [{"wkt": expected.wkt}, None]}]}
