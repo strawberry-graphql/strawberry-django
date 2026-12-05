@@ -415,11 +415,7 @@ class PrefetchInspector:
                 prefetch_related[path] = p
                 continue
 
-            prefetch_related[path] = merge_prefetches(
-                existing,
-                p,
-                allow_unsafe_ops=allow_unsafe_ops,
-            )
+            prefetch_related[path] = merge_prefetches(existing, p)
 
         self.prefetch_related = prefetch_related.values()
 
@@ -435,6 +431,11 @@ def _get_prefetch_querysets(prefetch: Prefetch) -> list[QuerySet]:
     return [qs for qs in querysets if qs is not None]
 
 
+def _is_optimizer_prefetch(prefetch: Prefetch) -> bool:
+    # The optimizer marks the prefetches it makes with a sentinel
+    return getattr(prefetch, "_optimizer_sentinel", None) is not None
+
+
 def merge_prefetches(
     prefetch: Prefetch,
     other: Prefetch,
@@ -445,6 +446,11 @@ def merge_prefetches(
 
     When `allow_unsafe_ops` is set, `prefetch` takes precedence over `other` for
     what can't be merged, like in `PrefetchInspector.merge`.
+
+    Django allows only one queryset for each content type in generic prefetches.
+    When only one of the prefetches was made by the optimizer, the querysets of the
+    other one are kept as they are, and the optimizer's querysets are only used for
+    the other models. Otherwise, the querysets of the same model are merged.
     """
     if not isinstance(prefetch, GenericPrefetch) and not isinstance(
         other, GenericPrefetch
@@ -455,33 +461,46 @@ def merge_prefetches(
             .prefetch
         )
 
-    # Django allows only one queryset for each content type, so the querysets
-    # of generic foreign key prefetches are merged by model
-    querysets: dict[type[models.Model], QuerySet] = {}
-    for qs in itertools.chain(
-        _get_prefetch_querysets(prefetch),
-        _get_prefetch_querysets(other),
-    ):
-        existing = querysets.get(qs.model)
-        if existing is None:
-            querysets[qs.model] = qs
-            continue
-
-        # Merge into a copy, as the querysets might be reused elsewhere
-        inspector = PrefetchInspector(
-            Prefetch(prefetch.prefetch_through, existing.all())
+    if _is_optimizer_prefetch(prefetch) != _is_optimizer_prefetch(other):
+        custom, optimized = (
+            (other, prefetch) if _is_optimizer_prefetch(prefetch) else (prefetch, other)
         )
-        querysets[qs.model] = inspector.merge(
-            PrefetchInspector(Prefetch(prefetch.prefetch_through, qs)),
-            allow_unsafe_ops=allow_unsafe_ops,
-        ).qs
+        querysets = _get_prefetch_querysets(custom)
+        # Proxy models can share the content type of their concrete model
+        custom_models = {qs.model._meta.concrete_model for qs in querysets}
+        querysets.extend(
+            qs
+            for qs in _get_prefetch_querysets(optimized)
+            if qs.model._meta.concrete_model not in custom_models
+        )
+        first, second = custom, optimized
+    else:
+        querysets_by_model: dict[type[models.Model], QuerySet] = {}
+        for qs in itertools.chain(
+            _get_prefetch_querysets(prefetch),
+            _get_prefetch_querysets(other),
+        ):
+            existing = querysets_by_model.get(qs.model)
+            if existing is None:
+                querysets_by_model[qs.model] = qs
+                continue
+
+            # Merge into a copy, as the querysets might be reused elsewhere
+            inspector = PrefetchInspector(
+                Prefetch(prefetch.prefetch_through, existing.all())
+            )
+            querysets_by_model[qs.model] = inspector.merge(
+                PrefetchInspector(Prefetch(prefetch.prefetch_through, qs)),
+                allow_unsafe_ops=allow_unsafe_ops,
+            ).qs
+
+        querysets = list(querysets_by_model.values())
+        first, second = prefetch, other
 
     merged = copy.copy(
-        prefetch
-        if isinstance(prefetch, GenericPrefetch)
-        else cast("GenericPrefetch", other)
+        first if isinstance(first, GenericPrefetch) else cast("GenericPrefetch", second)
     )
-    merged.querysets = list(querysets.values())
+    merged.querysets = querysets
     return merged
 
 

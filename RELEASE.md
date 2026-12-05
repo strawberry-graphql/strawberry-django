@@ -17,6 +17,5 @@ class ActivityType:
     target: Annotated[ArticleType | PhotoType, strawberry.union("ActivityTarget")]
 ```
 
-Prefetches nested in a custom `Prefetch` are also merged with the optimizer's ones the same way as the
-custom `Prefetch` itself, instead of raising
-`Tried to prefetch 2 queries with different deferred operations`.
+When the queryset being optimized already has a `GenericPrefetch` for the generic foreign key, its
+querysets are kept as they are, and the optimized ones are only used for the other models.

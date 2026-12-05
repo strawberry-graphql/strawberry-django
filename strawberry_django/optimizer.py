@@ -377,14 +377,19 @@ class OptimizerStore:
         for ao in abort_only:
             # cast is safe as the loop above only adds Prefetch instances as abort_only
             prefetch = cast("Prefetch", to_prefetch[ao])
-            querysets = (
-                prefetch.querysets
-                if isinstance(prefetch, GenericPrefetch)
-                else [prefetch.queryset]
-            )
-            for prefetch_qs in querysets:
-                if prefetch_qs is not None:
-                    prefetch_qs.query.deferred_loading = (set(), True)
+            if isinstance(prefetch, GenericPrefetch):
+                # Don't modify the querysets in place, as they might be reused
+                prefetch = copy.copy(prefetch)
+                prefetch.querysets = [
+                    prefetch_qs.defer(None) if prefetch_qs is not None else None
+                    for prefetch_qs in prefetch.querysets
+                ]
+                to_prefetch[ao] = prefetch
+            elif prefetch.queryset is not None:  # type: ignore - queryset can be None
+                prefetch.queryset.query.deferred_loading = (
+                    set(),
+                    True,
+                )
 
         if config.enable_only:
             try:

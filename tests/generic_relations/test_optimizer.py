@@ -4,12 +4,22 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Prefetch
 
 import strawberry_django
-from strawberry_django.optimizer import DjangoOptimizerExtension
+from strawberry_django.optimizer import (
+    DjangoOptimizerExtension,
+    _sentinel,  # ruff: ignore[import-private-name]
+)
 from strawberry_django.utils.inspect import merge_prefetches
 from strawberry_django.utils.typing import GenericPrefetch
 from tests.utils import assert_num_queries
 
-from .models import Activity, Article, Author, Notification, Photo
+from .models import (
+    Activity,
+    Article,
+    Author,
+    FeaturedArticle,
+    Notification,
+    Photo,
+)
 from .schema import ActivityType, AuthorType, schema
 
 
@@ -92,17 +102,14 @@ def test_generic_foreign_key(activities):
     assert result.data == ACTIVITIES_RESULT
 
     # The content type and the object id are selected with the activities, and the
-    # related objects are retrieved with only the selected fields and relations
-    activities_sql, articles_sql, photos_sql, authors_sql = (
+    # authors of the posts are selected with them
+    activities_sql, articles_sql, photos_sql, _authors_sql = (
         q["sql"] for q in ctx.captured_queries
     )
     assert '"target_type_id"' in activities_sql
     assert '"target_id"' in activities_sql
-    assert '"body"' in articles_sql
     assert "JOIN" in articles_sql
-    assert '"body"' not in photos_sql
     assert "JOIN" in photos_sql
-    assert '"title"' not in authors_sql
 
 
 @pytest.mark.django_db(transaction=True)
@@ -193,8 +200,17 @@ def test_generic_foreign_key_through_foreign_key(activities):
     """
 
     # notifications with their activities, articles, photos and authors
-    with assert_num_queries(4):
+    with assert_num_queries(4) as ctx:
         result = schema.execute_sync(query)
+
+    # Only the selected fields of the related objects are retrieved
+    _notifications_sql, articles_sql, photos_sql, _authors_sql = (
+        q["sql"] for q in ctx.captured_queries
+    )
+    assert '"title"' in articles_sql
+    assert '"body"' not in articles_sql
+    assert '"url"' in photos_sql
+    assert '"title"' not in photos_sql
 
     assert not result.errors
     assert result.data == {
@@ -321,8 +337,8 @@ def test_generic_foreign_key_with_annotation(activities):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_generic_foreign_key_merges_generic_prefetch(activities):
-    photos = Photo.objects.select_related("author")
+def test_generic_foreign_key_keeps_custom_querysets(activities):
+    photos = Photo.objects.select_related("author").exclude(title="Photo")
     photos_query = str(photos.query)
 
     @strawberry.type
@@ -338,6 +354,7 @@ def test_generic_foreign_key_merges_generic_prefetch(activities):
     query {
       activities {
         target {
+          ... on ArticleType { title }
           ... on PhotoType { url author { name } }
           ... on AuthorType { name }
         }
@@ -346,32 +363,73 @@ def test_generic_foreign_key_merges_generic_prefetch(activities):
     """
 
     # activities, articles, photos and authors
-    with assert_num_queries(4):
+    with assert_num_queries(4) as ctx:
         result = strawberry.Schema(
             query=Query,
             extensions=[DjangoOptimizerExtension],
         ).execute_sync(query)
 
     assert not result.errors
+    # The photo is filtered out by the custom queryset
     assert result.data == {
         "activities": [
-            {"target": {}},
-            {
-                "target": {
-                    "url": "https://example.com/photo.png",
-                    "author": {"name": "Bob"},
-                }
-            },
+            {"target": {"title": "Article"}},
+            {"target": None},
             {"target": {"name": "Bob"}},
             {"target": None},
         ]
     }
-    # The given queryset is merged into a copy
+    # The custom queryset is used as it is, and optimized ones for the other models
+    _activities_sql, articles_sql, photos_sql, _authors_sql = (
+        q["sql"] for q in ctx.captured_queries
+    )
+    assert '"body"' not in articles_sql
+    assert '"title"' in photos_sql
     assert str(photos.query) == photos_query
 
 
 @pytest.mark.django_db(transaction=True)
-def test_generic_foreign_key_merges_nested_generic_prefetch(activities):
+def test_generic_foreign_key_keeps_custom_proxy_querysets(activities):
+    @strawberry.type
+    class Query:
+        @strawberry_django.field
+        @staticmethod
+        def activities() -> list[ActivityType]:
+            return Activity.objects.prefetch_related(  # type: ignore
+                GenericPrefetch("target", [FeaturedArticle.objects.all()]),
+            )
+
+    query = """\
+    query {
+      activities {
+        target {
+          ... on ArticleType { title }
+          ... on PhotoType { url }
+        }
+      }
+    }
+    """
+
+    proxy_schema = strawberry.Schema(
+        query=Query,
+        extensions=[DjangoOptimizerExtension],
+    )
+    # activities, featured articles, photos and authors
+    with assert_num_queries(4):
+        result = proxy_schema.execute_sync(query)
+
+    # The proxy queryset shares the content type of articles, so it replaces the
+    # optimized queryset of articles instead of being added along with it, which
+    # django doesn't allow
+    assert not result.errors
+    with DjangoOptimizerExtension.disabled():
+        expected = proxy_schema.execute_sync(query)
+    assert not expected.errors
+    assert result.data == expected.data
+
+
+@pytest.mark.django_db(transaction=True)
+def test_generic_foreign_key_keeps_nested_custom_querysets(activities):
     @strawberry.type
     class Query:
         @strawberry_django.field
@@ -381,7 +439,10 @@ def test_generic_foreign_key_merges_nested_generic_prefetch(activities):
                 Prefetch(
                     "activities",
                     Activity.objects.prefetch_related(
-                        GenericPrefetch("target", [Photo.objects.all()]),
+                        GenericPrefetch(
+                            "target",
+                            [Photo.objects.exclude(title="Photo")],
+                        ),
                     ),
                 ),
             )
@@ -391,7 +452,8 @@ def test_generic_foreign_key_merges_nested_generic_prefetch(activities):
       authors {
         activities {
           target {
-            ... on PhotoType { url author { name } }
+            ... on ArticleType { title }
+            ... on PhotoType { url }
           }
         }
       }
@@ -406,38 +468,35 @@ def test_generic_foreign_key_merges_nested_generic_prefetch(activities):
         ).execute_sync(query)
 
     assert not result.errors
+    # The photo is filtered out by the custom queryset
     assert result.data == {
         "authors": [
-            {"activities": [{"target": {}}, {"target": {}}]},
-            {
-                "activities": [
-                    {
-                        "target": {
-                            "url": "https://example.com/photo.png",
-                            "author": {"name": "Bob"},
-                        }
-                    },
-                    {"target": None},
-                ]
-            },
+            {"activities": [{"target": {"title": "Article"}}, {"target": {}}]},
+            {"activities": [{"target": None}, {"target": None}]},
         ]
     }
 
 
 @pytest.mark.django_db(transaction=True)
 def test_generic_foreign_key_with_prefetch_related_lookup(activities):
+    photos = Photo.objects.only("url")
+
     @strawberry.type
     class Query:
         @strawberry_django.field
         @staticmethod
         def activities() -> list[ActivityType]:
-            return Activity.objects.prefetch_related("target")  # type: ignore
+            return Activity.objects.prefetch_related(  # type: ignore
+                "target",
+                GenericPrefetch("target", [photos]),
+            )
 
     query = """\
     query {
       activities {
         target {
           ... on ArticleType { title }
+          ... on PhotoType { url }
         }
       }
     }
@@ -454,13 +513,19 @@ def test_generic_foreign_key_with_prefetch_related_lookup(activities):
     assert result.data == {
         "activities": [
             {"target": {"title": "Article"}},
-            {"target": {}},
+            {"target": {"url": "https://example.com/photo.png"}},
             {"target": {}},
             {"target": None},
         ]
     }
-    # Prefetching the whole objects disables `only` for them
-    assert '"body"' in ctx.captured_queries[1]["sql"]
+    # Prefetching the whole objects disables `only` for them, without modifying the
+    # custom querysets
+    _activities_sql, articles_sql, photos_sql, _authors_sql = (
+        q["sql"] for q in ctx.captured_queries
+    )
+    assert '"body"' in articles_sql
+    assert '"title"' in photos_sql
+    assert photos.query.deferred_loading == (frozenset({"url"}), False)
 
 
 def test_merge_generic_prefetches():
@@ -501,6 +566,23 @@ def test_merge_generic_prefetch_with_prefetch():
     assert isinstance(merged, GenericPrefetch)
     assert merged.prefetch_to == "prefetched_target"
     assert merged.querysets == [articles, photos]
+
+
+def test_merge_optimized_generic_prefetch_with_custom_one():
+    featured_articles = FeaturedArticle.objects.filter(title="Article")
+    custom = GenericPrefetch("target", [featured_articles])
+    articles = Article.objects.only("title")
+    photos = Photo.objects.only("url")
+    optimized = GenericPrefetch("target", [articles, photos])
+    optimized._optimizer_sentinel = _sentinel  # type: ignore
+
+    merged = merge_prefetches(optimized, custom, allow_unsafe_ops=True)
+
+    # The custom querysets are kept as they are, and the optimized ones are used for
+    # the other models. The articles share their content type with the proxy model.
+    assert isinstance(merged, GenericPrefetch)
+    assert merged.querysets == [featured_articles, photos]
+    assert optimized.querysets == [articles, photos]
 
 
 @pytest.mark.django_db(transaction=True)

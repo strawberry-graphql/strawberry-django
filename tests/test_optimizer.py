@@ -3654,69 +3654,6 @@ def test_merged_custom_prefetches(db, gql_client: GraphQLTestClient):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_custom_prefetch_merged_with_nested_optimized_prefetch():
-    """Test that nested prefetches of a custom prefetch are merged with the optimized ones."""
-
-    @strawberry_django.type(Issue)
-    class IssueTypeTest:
-        name: strawberry.auto
-
-    @strawberry_django.type(Milestone)
-    class MilestoneTypeTest:
-        name: strawberry.auto
-        issues: list[IssueTypeTest]
-
-    @strawberry_django.type(Project)
-    class ProjectTypeTest:
-        name: strawberry.auto
-        milestones: list[MilestoneTypeTest]
-
-    @strawberry.type
-    class Query:
-        @strawberry_django.field
-        @staticmethod
-        def projects() -> list[ProjectTypeTest]:
-            return Project.objects.prefetch_related(  # type: ignore
-                Prefetch(
-                    "milestones",
-                    Milestone.objects.prefetch_related(
-                        Prefetch("issues", Issue.objects.all()),
-                    ),
-                ),
-            )
-
-    schema = strawberry.Schema(query=Query, extensions=[DjangoOptimizerExtension])
-
-    project = ProjectFactory.create(name="Project")
-    milestone = MilestoneFactory.create(project=project, name="Milestone")
-    IssueFactory.create(milestone=milestone, name="Issue")
-
-    query = """\
-      query TestQuery {
-        projects {
-          name
-          milestones {
-            name
-            issues { name }
-          }
-        }
-      }
-    """
-    with assert_num_queries(3):
-        result = schema.execute_sync(query)
-
-    assert result.errors is None, result.errors
-    assert result.data == {
-        "projects": [
-            {
-                "name": "Project",
-                "milestones": [{"name": "Milestone", "issues": [{"name": "Issue"}]}],
-            },
-        ],
-    }
-
-
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("gql_client", ["sync"], indirect=True)
 def test_prefetch_with_only_injects_fk_field(db, gql_client: GraphQLTestClient):
     """FK field is injected into .only() on user-provided Prefetch querysets.

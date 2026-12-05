@@ -572,9 +572,9 @@ class ActivityType:
 The optimizer selects the content type and the object id of the generic foreign key, and prefetches
 the related objects with a
 [GenericPrefetch](https://docs.djangoproject.com/en/stable/ref/contrib/contenttypes/#genericprefetch),
-optimizing the selections of each type in the queryset of its model. For example, the following query
-is resolved with 3 database queries: one for the activities, one for the articles and their authors,
-and one for the photos:
+optimizing the selections of each type in the queryset of its model. For example, once django has
+cached the content types of the models, the following query is resolved with 3 database queries: one
+for the activities, one for the articles and their authors, and one for the photos:
 
 ```graphql
 query {
@@ -594,6 +594,9 @@ query {
   }
 }
 ```
+
+When the queryset being optimized already has a `GenericPrefetch` for the generic foreign key, its
+querysets are kept as they are, and the optimized ones are only used for the other models.
 
 ## Subscriptions
 
