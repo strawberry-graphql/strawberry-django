@@ -525,6 +525,79 @@ class Query:
 > Make sure to add `get_queryset` to your interface type, to force the optimizer to use
 > `prefetch_related`, otherwise this technique will not work for relation fields.
 
+## Optimizing generic foreign keys
+
+A [generic foreign key](https://docs.djangoproject.com/en/stable/ref/contrib/contenttypes/#generic-relations)
+can point to objects of different models, so it needs to be typed with a union (or an interface)
+of the types of those models:
+
+```python title="models.py"
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
+from django.db import models
+
+
+class Activity(models.Model):
+    verb = models.CharField(max_length=50)
+    target_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    target_id = models.PositiveIntegerField()
+    target = GenericForeignKey("target_type", "target_id")
+```
+
+```python title="types.py"
+from typing import Annotated
+
+import strawberry
+import strawberry_django
+from . import models
+
+
+@strawberry_django.type(models.Article)
+class ArticleType:
+    title: strawberry.auto
+    author: AuthorType
+
+
+@strawberry_django.type(models.Photo)
+class PhotoType:
+    url: strawberry.auto
+
+
+@strawberry_django.type(models.Activity)
+class ActivityType:
+    verb: strawberry.auto
+    target: Annotated[ArticleType | PhotoType, strawberry.union("ActivityTarget")]
+```
+
+The optimizer selects the content type and the object id of the generic foreign key, and prefetches
+the related objects with a
+[GenericPrefetch](https://docs.djangoproject.com/en/stable/ref/contrib/contenttypes/#genericprefetch),
+optimizing the selections of each type in the queryset of its model. For example, once django has
+cached the content types of the models, the following query is resolved with 3 database queries: one
+for the activities, one for the articles and their authors, and one for the photos:
+
+```graphql
+query {
+  activities {
+    verb
+    target {
+      ... on ArticleType {
+        title
+        author {
+          name
+        }
+      }
+      ... on PhotoType {
+        url
+      }
+    }
+  }
+}
+```
+
+When the queryset being optimized already has a `GenericPrefetch` for the generic foreign key, its
+querysets are kept as they are, and the optimized ones are only used for the other models.
+
 ## Subscriptions
 
 Querysets resolved while executing a subscription event are optimized the same way as
