@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 import itertools
@@ -32,7 +33,7 @@ from typing_extensions import TypeIs, assert_never
 from strawberry_django.fields.types import resolve_model_field_name
 
 from .pyutils import DictTree, dicttree_insersection_differs, dicttree_merge
-from .typing import get_django_definition
+from .typing import GenericPrefetch, get_django_definition
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
@@ -207,6 +208,48 @@ _interfaces: weakref.WeakKeyDictionary[
 ] = weakref.WeakKeyDictionary()
 
 
+def _get_interface_definitions(
+    schema: Schema,
+    interface_definition: StrawberryObjectDefinition,
+) -> list[StrawberryObjectDefinition]:
+    """Return the definitions in the schema that implement the interface, itself included."""
+    schema_interfaces = _interfaces.setdefault(schema, {})
+    definitions = schema_interfaces.get(interface_definition)
+    if definitions is None:
+        definitions = []
+        for t in schema.schema_converter.type_map.values():
+            t_definition = t.definition
+            if isinstance(t_definition, StrawberryObjectDefinition) and issubclass(
+                t_definition.origin, interface_definition.origin
+            ):
+                definitions.append(t_definition)
+
+        schema_interfaces[interface_definition] = definitions
+
+    return definitions
+
+
+def get_possible_object_definitions(
+    schema: Schema,
+    strawberry_type: StrawberryObjectDefinition | StrawberryType | type,
+) -> Iterable[StrawberryObjectDefinition]:
+    """Return the object definitions that a value of the given type can resolve to.
+
+    Unions resolve to their members and interfaces to the object types in the schema
+    that implement them.
+    """
+    for object_definition in get_possible_type_definitions(strawberry_type):
+        if not object_definition.is_interface:
+            yield object_definition
+            continue
+
+        yield from (
+            definition
+            for definition in _get_interface_definitions(schema, object_definition)
+            if not definition.is_interface
+        )
+
+
 def get_possible_concrete_types(
     model: type[models.Model],
     schema: Schema,
@@ -224,20 +267,9 @@ def get_possible_concrete_types(
             yield object_definition
             continue
 
-        schema_interfaces = _interfaces.setdefault(schema, {})
-        interface_definitions = schema_interfaces.get(object_definition)
-        if interface_definitions is None:
-            interface_definitions = []
-            for t in schema.schema_converter.type_map.values():
-                t_definition = t.definition
-                if isinstance(t_definition, StrawberryObjectDefinition) and issubclass(
-                    t_definition.origin, object_definition.origin
-                ):
-                    interface_definitions.append(t_definition)
-
-            schema_interfaces[object_definition] = interface_definitions
-
-        for interface_definition in interface_definitions:
+        for interface_definition in _get_interface_definitions(
+            schema, object_definition
+        ):
             dj_definition = get_django_definition(interface_definition.origin)
             if dj_definition and (
                 issubclass(model, dj_definition.model)
@@ -383,12 +415,74 @@ class PrefetchInspector:
                 prefetch_related[path] = p
                 continue
 
-            inspector = self.__class__(existing).merge(PrefetchInspector(p))
-            prefetch_related[path] = inspector.prefetch
+            prefetch_related[path] = merge_prefetches(
+                existing,
+                p,
+                allow_unsafe_ops=allow_unsafe_ops,
+            )
 
         self.prefetch_related = prefetch_related.values()
 
         return self
+
+
+def _get_prefetch_querysets(prefetch: Prefetch) -> list[QuerySet]:
+    querysets = (
+        prefetch.querysets
+        if isinstance(prefetch, GenericPrefetch)
+        else [prefetch.queryset]
+    )
+    return [qs for qs in querysets if qs is not None]
+
+
+def merge_prefetches(
+    prefetch: Prefetch,
+    other: Prefetch,
+    *,
+    allow_unsafe_ops: bool = False,
+) -> Prefetch:
+    """Merge two prefetches to the same attribute.
+
+    When `allow_unsafe_ops` is set, `prefetch` takes precedence over `other` for
+    what can't be merged, like in `PrefetchInspector.merge`.
+    """
+    if not isinstance(prefetch, GenericPrefetch) and not isinstance(
+        other, GenericPrefetch
+    ):
+        return (
+            PrefetchInspector(prefetch)
+            .merge(PrefetchInspector(other), allow_unsafe_ops=allow_unsafe_ops)
+            .prefetch
+        )
+
+    # Django allows only one queryset for each content type, so the querysets
+    # of generic foreign key prefetches are merged by model
+    querysets: dict[type[models.Model], QuerySet] = {}
+    for qs in itertools.chain(
+        _get_prefetch_querysets(prefetch),
+        _get_prefetch_querysets(other),
+    ):
+        existing = querysets.get(qs.model)
+        if existing is None:
+            querysets[qs.model] = qs
+            continue
+
+        # Merge into a copy, as the querysets might be reused elsewhere
+        inspector = PrefetchInspector(
+            Prefetch(prefetch.prefetch_through, existing.all())
+        )
+        querysets[qs.model] = inspector.merge(
+            PrefetchInspector(Prefetch(prefetch.prefetch_through, qs)),
+            allow_unsafe_ops=allow_unsafe_ops,
+        ).qs
+
+    merged = copy.copy(
+        prefetch
+        if isinstance(prefetch, GenericPrefetch)
+        else cast("GenericPrefetch", other)
+    )
+    merged.querysets = list(querysets.values())
+    return merged
 
 
 def callable_returns_queryset(resolver: StrawberryResolver) -> bool:
