@@ -291,8 +291,10 @@ mutation CreateTask {
 > than one type is defined for the same model, a user can relate an object through any
 > of them, so make sure all of them restrict their `get_queryset`.
 
-When using `strawberry.ID`, retrieve the related objects yourself in a
-[custom mutation](#manual-nested-mutations), applying the same restrictions:
+`mutations.create` and `mutations.update` don't restrict related objects referenced by a
+`strawberry.ID`, so to restrict them in those mutations, reference them by a `GlobalID` as
+shown above. Otherwise, retrieve them yourself in a [custom mutation](#manual-nested-mutations),
+applying the same restrictions:
 
 ```python title="mutations.py"
 from strawberry.types import Info
