@@ -1,6 +1,14 @@
 CHANGELOG
 =========
 
+0.99.1 - 2026-12-06
+-------------------
+
+Fix `offset_paginated()` fields failing to build the schema when an async-only extension, such as a
+permission with an async `has_permission`, is added to them.
+
+This release was contributed by [@nabeelbaghoor](https://github.com/nabeelbaghoor) in [#1006](https://github.com/strawberry-graphql/strawberry-django/pull/1006)
+
 0.99.0 - 2026-11-28
 -------------------
 
