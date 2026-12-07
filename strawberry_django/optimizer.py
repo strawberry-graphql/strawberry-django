@@ -66,14 +66,17 @@ from .utils.inspect import (
     get_model_field,
     get_model_fields,
     get_possible_concrete_types,
+    get_possible_object_definitions,
     get_possible_type_definitions,
     is_inheritance_manager,
     is_inheritance_qs,
     is_polymorphic_model,
+    merge_prefetches,
 )
 from .utils.typing import (
     AnnotateCallable,
     AnnotateType,
+    GenericPrefetch,
     PrefetchCallable,
     PrefetchType,
     TypeOrMapping,
@@ -87,7 +90,7 @@ from .utils.typing import (
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from django.contrib.contenttypes.fields import GenericRelation
+    from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
     from strawberry.types.execution import ExecutionContext
     from strawberry.types.field import StrawberryField
     from strawberry.utils.await_maybe import AwaitableOrValue
@@ -360,23 +363,29 @@ class OptimizerStore:
                     abort_only.add(path)
                 continue
 
-            p1 = PrefetchInspector(existing)
-            p2 = PrefetchInspector(p)
             if getattr(existing, "_optimizer_sentinel", None) is _sentinel:
-                ret = p1.merge(p2, allow_unsafe_ops=True)
+                ret = merge_prefetches(existing, p, allow_unsafe_ops=True)
             elif getattr(p, "_optimizer_sentinel", None) is _sentinel:
-                ret = p2.merge(p1, allow_unsafe_ops=True)
+                ret = merge_prefetches(p, existing, allow_unsafe_ops=True)
             else:
                 # The order here doesn't matter
-                ret = p1.merge(p2)
+                ret = merge_prefetches(existing, p)
 
-            to_prefetch[path] = ret.prefetch
+            to_prefetch[path] = ret
 
         # Abort only optimization if one prefetch related was made for everything
         for ao in abort_only:
             # cast is safe as the loop above only adds Prefetch instances as abort_only
             prefetch = cast("Prefetch", to_prefetch[ao])
-            if prefetch.queryset is not None:  # type: ignore - queryset can be None
+            if isinstance(prefetch, GenericPrefetch):
+                # Don't modify the querysets in place, as they might be reused
+                prefetch = copy.copy(prefetch)
+                prefetch.querysets = [
+                    prefetch_qs.defer(None) if prefetch_qs is not None else None
+                    for prefetch_qs in prefetch.querysets
+                ]
+                to_prefetch[ao] = prefetch
+            elif prefetch.queryset is not None:  # type: ignore - queryset can be None
                 prefetch.queryset.query.deferred_loading = (
                     set(),
                     True,
@@ -1087,6 +1096,85 @@ def _get_hints_from_django_relation(
     return store
 
 
+def _get_hints_from_generic_foreign_key(
+    field: StrawberryField,
+    *,
+    model_field: GenericForeignKey,
+    schema: Schema,
+    config: OptimizerConfig,
+    field_info: GraphQLResolveInfo,
+    lookup_prefix: str,
+    path: str,
+    cache: dict[type[models.Model], list[tuple[int, OptimizerStore]]],
+    level: int = 0,
+) -> OptimizerStore:
+    # The content type and the object id are needed to retrieve the related object.
+    # Deferring them would make django fetch them for each instance.
+    store = OptimizerStore.with_hints(
+        only=[
+            f"{lookup_prefix}{model_field.ct_field}",
+            f"{lookup_prefix}{model_field.fk_field}",
+        ],
+    )
+
+    # The related object can be of any model, so optimize the selections of each
+    # type it can resolve to in the queryset of its model
+    model_stores: dict[type[models.Model], OptimizerStore] = {}
+    for f_type_def in get_possible_object_definitions(schema, field.type):
+        django_definition = get_django_definition(f_type_def.origin)
+        if django_definition is None:
+            continue
+
+        f_model = django_definition.model
+        # The generic foreign key retrieves the concrete model of proxy models,
+        # unless it was defined with `for_concrete_model=False`
+        if f_model._meta.abstract or (
+            f_model._meta.proxy and model_field.for_concrete_model
+        ):
+            continue
+
+        f_store = _get_model_hints(
+            f_model,
+            schema,
+            f_type_def,
+            parent_type=_get_gql_definition(schema, f_type_def),
+            info=field_info,
+            config=config,
+            cache=cache,
+            level=level + 1,
+        )
+        if f_store is None:
+            continue
+
+        existing_store = model_stores.get(f_model)
+        model_stores[f_model] = (
+            f_store if existing_store is None else existing_store | f_store
+        )
+
+    if not model_stores:
+        store.prefetch_related.append(path)
+        return store
+
+    querysets: list[QuerySet] = []
+    for f_model, f_store in model_stores.items():
+        cache.setdefault(f_model, []).append((level, f_store))
+        # Use the same manager as django does when retrieving the related objects,
+        # unless prefetch_custom_queryset is enabled
+        base_qs = (
+            f_model._default_manager.all()
+            if config.prefetch_custom_queryset
+            else f_model._base_manager.all()  # type: ignore
+        )
+        querysets.append(f_store.apply(base_qs, info=field_info, config=config))
+
+    # Models without a queryset are retrieved by django as usual
+    prefetch = GenericPrefetch(path, querysets)
+    prefetch._optimizer_sentinel = _sentinel  # type: ignore
+    store.prefetch_related.append(prefetch)
+
+    return store
+
+
 def _store_declares_select_related(
     field_store: OptimizerStore | None,
     relation_name: str,
@@ -1224,10 +1312,23 @@ def _get_hints_from_django_field(
             level=level,
         )
     elif GenericForeignKey and isinstance(model_field, GenericForeignKey):
-        # There's not much we can do to optimize generic foreign keys regarding
-        # only/select_related because they can be anything.
-        # Just prefetch_related them
-        store = OptimizerStore.with_hints(prefetch_related=[model_fieldname])
+        store = _get_hints_from_generic_foreign_key(
+            field,
+            model_field=model_field,
+            schema=schema,
+            config=config,
+            field_info=field_info,
+            lookup_prefix=(
+                f"{lookup_prefix}{relation_prefix}{LOOKUP_SEP}"
+                if relation_prefix
+                else lookup_prefix
+            ),
+            path=path,
+            cache=cache,
+            level=level,
+        )
+        if relation_prefix:
+            store.select_related.append(f"{lookup_prefix}{relation_prefix}")
     elif isinstance(model_field, relation_fields):
         store = _get_hints_from_django_relation(
             field,
