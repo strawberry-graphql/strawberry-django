@@ -1,8 +1,17 @@
 import pytest
+import strawberry
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from pytest_django import DjangoAssertNumQueries
+from strawberry import relay
 from strawberry.relay.utils import to_base64
+
+import strawberry_django
+from strawberry_django.optimizer import DjangoOptimizerExtension
+from strawberry_django.pagination import apply_window_pagination
+from strawberry_django.queryset import get_queryset_config
+from strawberry_django.relay import DjangoListConnection
+from tests import models
 
 from .schema import FruitModel, schema
 
@@ -1216,14 +1225,6 @@ def test_nullable_connection_does_not_fetch_whole_table():
 def test_list_connection_distinct_total_count(
     django_assert_num_queries: DjangoAssertNumQueries,
 ):
-    import strawberry
-    from strawberry import relay
-
-    import strawberry_django
-    from strawberry_django.optimizer import DjangoOptimizerExtension
-    from strawberry_django.relay import DjangoListConnection
-    from tests import models
-
     @strawberry_django.filter_type(models.FruitType, lookups=True)
     class FruitTypeFilter:
         name: strawberry.auto
@@ -1337,11 +1338,6 @@ def test_list_connection_distinct_total_count(
 
 
 def test_list_connection_prefetched_distinct_total_count():
-    from strawberry_django.pagination import apply_window_pagination
-    from strawberry_django.queryset import get_queryset_config
-    from strawberry_django.relay import DjangoListConnection
-    from tests import models
-
     ft1 = models.FruitType.objects.create(name="tropical")
     ft2 = models.FruitType.objects.create(name="citrus")
     color = models.Color.objects.create(name="red")
@@ -1359,6 +1355,7 @@ def test_list_connection_prefetched_distinct_total_count():
         qs,
         info=None,  # type: ignore[arg-type]
     )
+    assert isinstance(conn, DjangoListConnection)
     conn.nodes = qs
-    assert conn.edges[0].node._strawberry_total_count == 6  # type: ignore[attr-defined]
+    assert conn.edges[0].node._strawberry_total_count == 6
     assert conn.total_count() == 3
