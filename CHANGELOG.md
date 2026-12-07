@@ -1,6 +1,13 @@
 CHANGELOG
 =========
 
+0.99.2 - 2026-12-07
+-------------------
+
+Fixed `DjangoListConnection.total_count` returning an incorrect count on `DISTINCT` querysets by bypassing the `_strawberry_total_count` window annotation when `distinct` is enabled.
+
+This release was contributed by [@ghanashyam03](https://github.com/ghanashyam03) in [#1007](https://github.com/strawberry-graphql/strawberry-django/pull/1007)
+
 0.99.1 - 2026-12-06
 -------------------
 
