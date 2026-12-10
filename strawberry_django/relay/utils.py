@@ -153,39 +153,44 @@ def resolve_model_nodes(
         django_type = get_django_definition(source, strict=True)
         source = cast("type[_M]", django_type.model)
 
-    qs = cast("models.QuerySet[_M]", source._default_manager.all())
-    qs = run_type_get_queryset(qs, origin, info)
-
     id_attr = cast("relay.Node", origin).resolve_id_attr()
-    if node_ids is not None:
-        qs = qs.filter(
-            **{
-                f"{id_attr}__in": [
-                    i.node_id if isinstance(i, relay.GlobalID) else i for i in node_ids
-                ],
-            },
-        )
 
     extra_args = {}
     if info is not None:
-        if filter_perms:
-            qs = filter_with_perms(qs, info)
-
         # Connection will filter the results when its is being resolved.
         # We don't want to fetch everything before it does that
         return_type = unwrap_type(info.return_type)
         if isinstance(return_type, type) and issubclass(return_type, relay.Connection):
             extra_args["qs_hook"] = lambda qs: qs
 
-        ext = optimizer.optimizer.get()
-        if ext is not None:
-            # If optimizer extension is enabled, optimize this queryset
-            qs = ext.optimize(qs, info=info)
+    # The type's get_queryset is allowed to touch the database, so the whole
+    # queryset building must run in a sync context, not just the final fetch
+    def resolve_nodes():
+        qs = cast("models.QuerySet[_M]", source._default_manager.all())
+        qs = run_type_get_queryset(qs, origin, info)
 
-    retval = cast(
-        "AwaitableOrValue[models.QuerySet[_M]]",
-        django_resolver(lambda _qs: _qs, **extra_args)(qs),
-    )
+        if node_ids is not None:
+            qs = qs.filter(
+                **{
+                    f"{id_attr}__in": [
+                        i.node_id if isinstance(i, relay.GlobalID) else i
+                        for i in node_ids
+                    ],
+                },
+            )
+
+        if info is not None:
+            if filter_perms:
+                qs = filter_with_perms(qs, info)
+
+            ext = optimizer.optimizer.get()
+            if ext is not None:
+                # If optimizer extension is enabled, optimize this queryset
+                qs = ext.optimize(qs, info=info)
+
+        return qs
+
+    retval = django_resolver(resolve_nodes, **extra_args)()
     if not node_ids:
         return retval
 
