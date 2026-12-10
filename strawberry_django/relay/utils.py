@@ -277,22 +277,28 @@ def resolve_model_node(
         node_id = node_id.node_id
 
     id_attr = cast("relay.Node", origin).resolve_id_attr()
-    qs = source._default_manager.all()
-    qs = run_type_get_queryset(qs, origin, info)
 
-    qs = qs.filter(**{id_attr: node_id})
+    # The type's get_queryset is allowed to touch the database, so the whole
+    # queryset building must run in a sync context, not just the final fetch
+    def resolve_node():
+        qs = source._default_manager.all()
+        qs = run_type_get_queryset(qs, origin, info)
 
-    if info is not None:
-        if filter_perms:
-            qs = filter_with_perms(qs, info)
+        qs = qs.filter(**{id_attr: node_id})
 
-        ext = optimizer.optimizer.get()
-        if ext is not None:
-            # If optimizer extension is enabled, optimize this queryset
-            qs = ext.optimize(qs, info=info)
+        if info is not None:
+            if filter_perms:
+                qs = filter_with_perms(qs, info)
 
-    node_caster = get_node_caster(origin)
-    return django_resolver(lambda: node_caster(qs.get() if required else qs.first()))()
+            ext = optimizer.optimizer.get()
+            if ext is not None:
+                # If optimizer extension is enabled, optimize this queryset
+                qs = ext.optimize(qs, info=info)
+
+        node_caster = get_node_caster(origin)
+        return node_caster(qs.get() if required else qs.first())
+
+    return django_resolver(resolve_node)()
 
 
 def resolve_model_id_attr(source: type) -> str:

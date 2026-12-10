@@ -9,6 +9,7 @@ from strawberry import auto, relay
 from typing_extensions import Self
 
 import strawberry_django
+from strawberry_django.relay import resolve_model_node
 
 from .models import User
 
@@ -124,3 +125,30 @@ async def test_resolve_id_deferred_field_bridges_to_sync():
     result = NameNodeType.resolve_id(cast("Any", instance), info=cast("Any", None))
     assert inspect.isawaitable(result)
     assert await result == "foobar"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_resolve_model_node_runs_get_queryset_in_sync_context():
+    @strawberry_django.type(User)
+    class DbTouchingGetQuerysetType(relay.Node):
+        name: auto
+
+        @classmethod
+        def get_queryset(cls, queryset, info, **kwargs):
+            # Any ORM access here raises SynchronousOnlyOperation if
+            # resolve_model_node runs it on the event loop
+            if not User.objects.exists():
+                return queryset.none()
+            return queryset
+
+    user = await sync_to_async(User.objects.create)(name="foobar")
+
+    # Custom resolvers can call resolve_model_node directly, so it must also
+    # run the type's get_queryset in a sync context, not just the final fetch.
+    result = resolve_model_node(DbTouchingGetQuerysetType, str(user.pk))
+    assert inspect.isawaitable(result)
+    assert await result == user
+
+    result = resolve_model_node(DbTouchingGetQuerysetType, "999")
+    assert inspect.isawaitable(result)
+    assert await result is None
