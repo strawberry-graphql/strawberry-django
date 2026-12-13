@@ -638,26 +638,20 @@ def update_m2m(
     if isinstance(field, OneToOneRel):
         remote_field = field.field
         related, data = _parse_pk(value, remote_field.model, key_attr=key_attr)
-        if data:
-            if related is None:
-                accessor = field.get_accessor_name()
-                assert accessor is not None
-                related = getattr(instance, accessor, None)
+        if related is None:
+            if not data:
+                return
+            accessor = field.get_accessor_name()
+            assert accessor is not None
+            related = getattr(instance, accessor, None)
 
-            data = {**data, remote_field.name: instance}
-            if related is None:
-                create(
-                    info,
-                    remote_field.model,
-                    data,
-                    key_attr=key_attr,
-                    full_clean=full_clean,
-                )
-            else:
-                update(info, related, data, key_attr=key_attr, full_clean=full_clean)
-        elif related is not None:
-            remote_field.save_form_data(related, instance)
-            related.save()
+        data = {**(data or {}), remote_field.name: instance}
+        if related is None:
+            create(
+                info, remote_field.model, data, key_attr=key_attr, full_clean=full_clean
+            )
+        else:
+            update(info, related, data, key_attr=key_attr, full_clean=full_clean)
         return
 
     use_remove = True

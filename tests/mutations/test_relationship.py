@@ -141,8 +141,14 @@ def tag_mutation(db):
         name: strawberry.auto
         user: UserInput | None
 
+    @strawberry_django.partial(models.Tag)
+    class TagLinkInput:
+        id: strawberry.auto
+        user: strawberry_django.OneToOneInput
+
     @strawberry.type
     class Mutation:
+        link_user: Tag = strawberry_django.mutations.update(TagLinkInput, key_attr="id")
         create_tag: Tag = strawberry_django.mutations.create(TagInput)
         update_tag: Tag = strawberry_django.mutations.update(TagInput, key_attr="id")
         create_without_validation: Tag = strawberry_django.mutations.create(
@@ -169,6 +175,10 @@ def test_create_reverse_one_to_one(tag_mutation):
             "user": {"name": "Ada", "group": {"name": "editors"}},
         }
     }
+
+    user = models.User.objects.select_related("group").get(tag__name="staff")
+    assert user.group
+    assert user.group.name == "editors"
 
 
 def test_update_reverse_one_to_one(tag_mutation, tag):
@@ -219,3 +229,40 @@ def test_reverse_one_to_one_respects_full_clean(tag_mutation):
     )
     assert not result.errors
     assert result.data == {"createWithoutValidation": {"user": {"name": ""}}}
+
+
+def test_link_reverse_one_to_one_validates_existing_user(tag_mutation, tag):
+    old_tag = models.Tag.objects.create(name="old")
+    user = models.User.objects.create(name="", tag=old_tag)
+    query = """mutation Link($data: TagLinkInput!) {
+        linkUser(data: $data) { user { id } }
+    }"""
+    data = {"id": str(tag.pk), "user": {"set": str(user.pk)}}
+    result = tag_mutation(query, {"data": data})
+    assert result.errors
+    assert "This field cannot be blank." in result.errors[0].message
+    user.refresh_from_db()
+    assert user.tag == old_tag
+
+    user.name = "Ada"
+    user.save()
+    result = tag_mutation(query, {"data": data})
+    assert not result.errors
+    assert result.data == {"linkUser": {"user": {"id": str(user.pk)}}}
+    user.refresh_from_db()
+    assert user.tag == tag
+
+
+def test_link_reverse_one_to_one_to_occupied_parent(tag_mutation, tag):
+    current = models.User.objects.create(name="Ada", tag=tag)
+    old_tag = models.Tag.objects.create(name="old")
+    other = models.User.objects.create(name="Grace", tag=old_tag)
+    result = tag_mutation(
+        "mutation Link($data: TagLinkInput!) { linkUser(data: $data) { id } }",
+        {"data": {"id": str(tag.pk), "user": {"set": str(other.pk)}}},
+    )
+    assert result.errors
+    current.refresh_from_db()
+    other.refresh_from_db()
+    assert current.tag == tag
+    assert other.tag == old_tag
