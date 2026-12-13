@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from django.core.exceptions import ValidationError
 from django.db.models import Model, Prefetch, prefetch_related_objects
+from django.db.models.constants import LOOKUP_SEP
 from strawberry.types import Info
 
 import strawberry_django
@@ -41,14 +42,22 @@ def _resolve_optimized_user(info: Info) -> UserType:
     # Keep request attributes and isolate the caches for each selection of this field.
     result = copy.copy(user)
     if prefetches:
-        result._prefetched_objects_cache = {}  # type: ignore
+        prefetched = getattr(user, "_prefetched_objects_cache", {}).copy()
+        result._prefetched_objects_cache = prefetched  # type: ignore
         for lookup in prefetches:
             if isinstance(lookup, Prefetch):
-                name, _ = lookup.get_current_to_attr(0)
-                result._state.fields_cache.pop(name, None)  # type: ignore
+                name, as_attr = lookup.get_current_to_attr(0)
+                if as_attr:
+                    vars(result).pop(name, None)
+            else:
+                name = lookup.partition(LOOKUP_SEP)[0]
+            prefetched.pop(name, None)
+            result._state.fields_cache.pop(name, None)  # type: ignore
 
     if fetch_user:
         row = queryset.prefetch_related(None).get(pk=user.pk)
+        for name in result.get_deferred_fields() - row.get_deferred_fields():
+            setattr(result, name, getattr(row, name))
         for name in annotations:
             setattr(result, name, getattr(row, name))
         result._state.fields_cache.update(row._state.fields_cache)  # type: ignore

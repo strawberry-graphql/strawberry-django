@@ -125,3 +125,68 @@ def test_current_user_cached_relation(user, context):
     assert not result.errors
     assert result.data == {"currentUser": {"assignedRole": {"roleName": "EDITOR"}}}
     assert user.assigned_role is assignment
+
+
+def test_current_user_deferred_fields(user, context, django_assert_num_queries):
+    model = django_auth.get_user_model()
+
+    @strawberry_django.type(model)
+    class UserType:
+        username: strawberry.auto
+        group_count: int = strawberry_django.field(annotate=Count("groups"))
+
+    @strawberry.type
+    class Query:
+        me: UserType = auth.current_user()  # type: ignore
+
+    context.request.user = model.objects.only("pk").get(pk=user.pk)
+    schema = strawberry.Schema(query=Query, extensions=[DjangoOptimizerExtension])
+    with django_assert_num_queries(1):
+        result = schema.execute_sync(
+            "{ me { username groupCount } }", context_value=context
+        )
+
+    assert not result.errors
+    assert result.data == {"me": {"username": user.username, "groupCount": 0}}
+    assert "username" in context.request.user.get_deferred_fields()
+
+
+@pytest.mark.parametrize("nested_prefetch", [False, True])
+def test_current_user_nested_filter(
+    user, context, django_assert_num_queries, nested_prefetch
+):
+    @strawberry_django.filter_type(Group)
+    class GroupFilter:
+        name: strawberry.auto
+
+    @strawberry_django.type(Group, filters=GroupFilter)
+    class GroupType:
+        name: strawberry.auto
+
+    @strawberry_django.type(django_auth.get_user_model())
+    class UserType:
+        groups: list[GroupType]
+
+    @strawberry.type
+    class Query:
+        me: UserType = auth.current_user()  # type: ignore
+
+    user.groups.add(
+        Group.objects.create(name="editors"), Group.objects.create(name="readers")
+    )
+    context.request.user = user
+    schema = strawberry.Schema(
+        query=Query,
+        extensions=[
+            lambda: DjangoOptimizerExtension(
+                enable_nested_relations_prefetch=nested_prefetch
+            )
+        ],
+    )
+    with django_assert_num_queries(1 if nested_prefetch else 2):
+        result = schema.execute_sync(
+            '{ me { groups(filters: {name: "editors"}) { name } } }',
+            context_value=context,
+        )
+    assert not result.errors
+    assert result.data == {"me": {"groups": [{"name": "editors"}]}}
