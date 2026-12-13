@@ -8,19 +8,25 @@ from tests import utils
 
 
 class FileModel(models.Model):
-    file = models.FileField()
-    image = models.ImageField()
+    file = models.FileField(blank=True)
+    image = models.ImageField(null=True)
 
 
 @strawberry_django.type(FileModel)
 class File:
     file: auto
+    optional_file: strawberry_django.DjangoFileType | None = strawberry_django.field(
+        field_name="file",
+    )
     image: auto
 
 
 @strawberry.type
 class Query:
     files: list[File] = strawberry_django.field()
+    deferred_files: list[File] = strawberry_django.field(
+        queryset=FileModel.objects.defer("file", "image"),
+    )
 
 
 @pytest.fixture
@@ -67,4 +73,28 @@ def test_image(query, instance):
                 "height": 600,
             },
         },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [("", None), ("example.png", {"url": "/example.png"})],
+)
+def test_deferred_file_fields(query, filename, expected):
+    FileModel.objects.create(file=filename, image=filename)
+    result = query("{ deferredFiles { optionalFile { url } image { url } } }")
+
+    assert not result.errors
+    assert result.data["deferredFiles"] == [
+        {"optionalFile": expected, "image": expected}
+    ]
+
+
+def test_required_deferred_file(query):
+    FileModel.objects.create()
+    result = query("{ deferredFiles { file { url } } }")
+
+    assert result.errors
+    assert [error.message for error in result.errors] == [
+        "Cannot return null for non-nullable field File.file.",
     ]
