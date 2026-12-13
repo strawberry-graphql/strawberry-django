@@ -33,6 +33,34 @@ jobs:
         with:
           python-path: .venv/bin/python3
 
+  benchmarks:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: '3.12'
+      - run: uv sync --frozen --group benchmark
+      - name: Measure wall time
+        if: vars.CODSPEED_ENABLED != 'true'
+        run: uv run --no-sync python -m pytest --no-cov --codspeed benchmarks
+      - uses: actions/upload-artifact@v7
+        if: vars.CODSPEED_ENABLED != 'true'
+        with:
+          name: benchmark-results
+          path: .codspeed/results_*.json
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        if: vars.CODSPEED_ENABLED == 'true'
+        with:
+          mode: simulation
+          run: uv run --no-sync python -m pytest --no-cov --codspeed benchmarks
+
   tests:
     runs-on: ubuntu-latest
     strategy:

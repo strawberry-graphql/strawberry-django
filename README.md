@@ -137,6 +137,10 @@ pre-commit install
 
 Then run tests with `make test` or `make test-dist` for parallel execution.
 
+The benchmarks cover schema construction and an optimized query with a filtered relation.
+Run them locally with `uv run --group benchmark python -m pytest --no-cov --codspeed benchmarks`.
+CI saves wall time measurements in the `benchmark-results` artifact. After connecting the repository to CodSpeed, set the `CODSPEED_ENABLED` Actions variable to `true` to publish CPU simulation results instead.
+
 ## Community
 
 - 💬 [**Discord**](https://strawberry.rocks/discord) - Join our community for help and discussions
