@@ -1,6 +1,13 @@
 CHANGELOG
 =========
 
+0.99.3 - 2026-12-13
+-------------------
+
+Return `null` for empty `FileField` and `ImageField` values when the queryset defers those fields.
+
+This release was contributed by [@hzshashwat](https://github.com/hzshashwat) in [#1010](https://github.com/strawberry-graphql/strawberry-django/pull/1010)
+
 0.99.2 - 2026-12-07
 -------------------
 
