@@ -112,7 +112,9 @@ def get_strawberry_annotations(cls) -> dict[str, StrawberryAnnotation]:
 
         namespace = sys.modules[c.__module__].__dict__
         for k, v in get_annotations(c).items():
-            if not is_classvar(cast("type", c), v):
+            if is_classvar(cast("type", c), v):
+                annotations.pop(k, None)
+            else:
                 annotations[k] = StrawberryAnnotation(v, namespace=namespace)
 
     return annotations

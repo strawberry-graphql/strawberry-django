@@ -1,5 +1,7 @@
 import dataclasses
+import sys
 import textwrap
+from types import ModuleType
 from typing import Annotated, ClassVar
 
 import pytest
@@ -426,6 +428,7 @@ def test_inherited_order_fields(legacy, fruits):
     class NameOrder:
         name: auto
         label: ClassVar[str] = "name"
+        hidden: auto
 
     sugar = strawberry.field(name="sugar", default=strawberry.UNSET)
 
@@ -439,6 +442,7 @@ def test_inherited_order_fields(legacy, fruits):
     @decorator(models.Fruit)
     class FruitOrder(NameOrder, SweetnessOrder):
         id: auto
+        hidden: ClassVar[str] = "metadata"  # pyright: ignore[reportIncompatibleVariableOverride]
 
     @strawberry_django.type(models.Fruit)
     class Fruit:
@@ -467,6 +471,33 @@ def test_inherited_order_fields(legacy, fruits):
     )
     assert dataclasses.fields(NameOrder)[0].type is auto
     assert dataclasses.fields(SweetnessOrder)[0].type is original_type
+
+
+def test_inherited_order_forward_reference(monkeypatch):
+    module = ModuleType("order_mixins")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    @dataclasses.dataclass
+    class ColorMixin:
+        color: "NestedColorOrder"
+
+    ColorMixin.__module__ = module.__name__
+
+    @strawberry_django.order_type(models.Fruit)
+    class FruitOrder(ColorMixin):
+        name: auto
+
+    @strawberry_django.order_type(models.Color)
+    class NestedColorOrder:
+        name: auto
+
+    monkeypatch.setattr(module, "NestedColorOrder", NestedColorOrder, raising=False)
+
+    @strawberry.type
+    class Query:
+        fruit: list[Fruit] = strawberry_django.field(ordering=FruitOrder)
+
+    assert "color: NestedColorOrder" in str(strawberry.Schema(query=Query))
 
 
 def test_order_subclass_can_override_an_inherited_field():
