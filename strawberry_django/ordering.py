@@ -399,7 +399,12 @@ def order_type(
         declared = get_annotations(cls)
         inherited_fields = {}
         for base in reversed(cls.__mro__[1:]):
-            inherited_fields.update(base.__dict__.get("__dataclass_fields__", {}))
+            if dataclasses.is_dataclass(base):
+                for field_name in get_annotations(base):
+                    inherited_fields[field_name] = (
+                        base,
+                        base.__dataclass_fields__.get(field_name),
+                    )
         cls.__annotations__ = declared.copy()
         for fname, annotation in get_strawberry_annotations(cls).items():
             type_ = annotation.annotation
@@ -409,13 +414,16 @@ def order_type(
             cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
             field_ = cls.__dict__.get(fname)
             if fname not in declared:
-                field_ = inherited_fields.get(fname)
-                if isinstance(field_, StrawberryField):
-                    field_ = copy.copy(field_)
-                    field_.type = cls.__annotations__[fname]
-                    setattr(cls, fname, field_)
-
-            if not isinstance(field_, StrawberryField):
+                base, base_field = inherited_fields[fname]
+                field_ = (
+                    copy.copy(base_field)
+                    if isinstance(base_field, StrawberryField)
+                    else field(default=UNSET)
+                )
+                field_.origin = base
+                field_.type_annotation = None
+                setattr(cls, fname, field_)
+            elif not isinstance(field_, StrawberryField):
                 setattr(cls, fname, UNSET)
 
         return strawberry.input(
