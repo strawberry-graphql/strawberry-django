@@ -49,6 +49,9 @@ input FruitOrder @oneOf {
 As you can see, every input is automatically annotated with `@oneOf`. To express ordering by multiple fields, a
 list is passed.
 
+A dataclass mixin can declare shared ordering fields such as `name: auto`.
+Each ordering input can override those fields on its own class.
+
 ## Custom order methods
 
 You can define custom order method by defining your own resolver.
