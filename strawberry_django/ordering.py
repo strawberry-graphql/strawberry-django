@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import dataclasses
 import enum
 from typing import (
@@ -30,6 +31,7 @@ from strawberry_django.fields.filter_order import (
     FilterOrderFieldResolver,
 )
 from strawberry_django.utils.typing import (
+    get_strawberry_annotations,
     get_type_from_lazy_annotation,
     is_auto,
     unwrap_type,
@@ -394,14 +396,34 @@ def order_type(
     directives: Sequence[object] | None = (),
 ) -> Callable[[_T], _T]:
     def wrapper(cls):
-        for fname, type_ in get_annotations(cls).items():
+        declared = get_annotations(cls)
+        inherited_fields = {}
+        for base in reversed(cls.__mro__[1:]):
+            if dataclasses.is_dataclass(base):
+                for field_name in get_annotations(base):
+                    inherited_fields[field_name] = (
+                        base,
+                        base.__dataclass_fields__.get(field_name),
+                    )
+        cls.__annotations__ = declared.copy()
+        for fname, annotation in get_strawberry_annotations(cls).items():
+            type_ = annotation.annotation
             if is_auto(type_):
-                type_ = Ordering  # ruff: ignore[redefined-loop-name]
+                type_ = Ordering
 
             cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
-
             field_ = cls.__dict__.get(fname)
-            if not isinstance(field_, StrawberryField):
+            if fname not in declared:
+                base, base_field = inherited_fields[fname]
+                field_ = (
+                    copy.copy(base_field)
+                    if isinstance(base_field, StrawberryField)
+                    else field(default=UNSET)
+                )
+                field_.origin = base
+                field_.type_annotation = None
+                setattr(cls, fname, field_)
+            elif not isinstance(field_, StrawberryField):
                 setattr(cls, fname, UNSET)
 
         return strawberry.input(
@@ -433,22 +455,6 @@ def order(
     description: str | None = None,
     directives: Sequence[object] | None = (),
 ) -> Callable[[_T], _T]:
-    def wrapper(cls):
-        for fname, type_ in get_annotations(cls).items():
-            if is_auto(type_):
-                type_ = Ordering  # ruff: ignore[redefined-loop-name]
-
-            cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
-
-            field_ = cls.__dict__.get(fname)
-            if not isinstance(field_, StrawberryField):
-                setattr(cls, fname, UNSET)
-
-        return strawberry.input(
-            cls,
-            name=name,
-            description=description,
-            directives=directives,
-        )
-
-    return wrapper
+    return order_type(
+        model, name=name, one_of=False, description=description, directives=directives
+    )
