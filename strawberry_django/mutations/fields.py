@@ -198,7 +198,7 @@ class DjangoMutationBase(StrawberryDjangoFieldBase):
         # TODO: Any other exception types that we should capture here?
         try:
             resolved = self.resolver(source, info, args, kwargs)
-        except Exception as e:  # ruff: ignore[blind-except]
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
             return _handle_exception(e)
 
         if inspect.isawaitable(resolved):
@@ -206,7 +206,7 @@ class DjangoMutationBase(StrawberryDjangoFieldBase):
             async def async_resolver():
                 try:
                     return await resolved
-                except Exception as e:  # ruff: ignore[blind-except]
+                except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
                     return _handle_exception(e)
 
             return async_resolver()

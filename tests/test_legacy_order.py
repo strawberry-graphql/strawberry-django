@@ -1,4 +1,4 @@
-# ruff: file-ignore[raise-vanilla-class, raise-without-from-inside-except, blind-except, redefined-while-unused, pytest-raises-with-multiple-statements]
+# ruff: file-ignore[raise-exception-or-base-exception, raise-without-from-inside-except, catch-exception-or-base-exception, redefined-while-unused, pytest-raises-with-multiple-statements]
 import warnings
 from typing import Any, cast
 from unittest import mock

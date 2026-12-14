@@ -396,7 +396,7 @@ def order_type(
     def wrapper(cls):
         for fname, type_ in get_annotations(cls).items():
             if is_auto(type_):
-                type_ = Ordering  # ruff: ignore[redefined-loop-name]
+                type_ = Ordering  # ruff: ignore[redefined-for-or-with-target]
 
             cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
 
@@ -436,7 +436,7 @@ def order(
     def wrapper(cls):
         for fname, type_ in get_annotations(cls).items():
             if is_auto(type_):
-                type_ = Ordering  # ruff: ignore[redefined-loop-name]
+                type_ = Ordering  # ruff: ignore[redefined-for-or-with-target]
 
             cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
 

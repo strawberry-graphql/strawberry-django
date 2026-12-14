@@ -89,7 +89,7 @@ class DebugToolbarMiddleware(_DebugToolbarMiddleware):
             # A batched request body is a JSON array of operations
             operations = body if isinstance(body, list) else [body]
             operation_names = [op.get("operationName") for op in operations]
-        except Exception:  # ruff: ignore[blind-except]
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception]
             operation_names = [None]
 
         # Do not return the payload for introspection queries, otherwise IDEs such as
