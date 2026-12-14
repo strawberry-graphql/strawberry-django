@@ -1,4 +1,4 @@
-# ruff: file-ignore[raise-without-from-inside-except, blind-except, redefined-while-unused, pytest-raises-with-multiple-statements, builtin-variable-shadowing]
+# ruff: file-ignore[raise-without-from-inside-except, catch-exception-or-base-exception, redefined-while-unused, pytest-raises-with-multiple-statements, builtin-variable-shadowing]
 import copy
 import uuid
 from enum import Enum

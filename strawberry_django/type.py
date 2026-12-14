@@ -413,7 +413,7 @@ def _process_type(
             f.type_annotation = type_annotation
             f.description = description
         elif isinstance(f, StrawberryDjangoField):
-            f = copy.copy(f)  # ruff: ignore[redefined-loop-name]
+            f = copy.copy(f)  # ruff: ignore[redefined-for-or-with-target]
         elif not isinstance(f, StrawberryDjangoField) and (
             getattr(f, "base_resolver", None) is not None
             or (isinstance(f, FilterOrderField) and f.filter_order_resolver is not None)
@@ -423,14 +423,14 @@ def _process_type(
             # filter or order method or is a skip_filter field, avoid forcing it to
             # be a StrawberryDjangoField
             if isinstance(f, FilterOrderField) and f.filter_order_resolver is not None:
-                f = _process_filter_order_method(  # ruff: ignore[redefined-loop-name]
+                f = _process_filter_order_method(  # ruff: ignore[redefined-for-or-with-target]
                     cls, f, f.filter_order_resolver
                 )
 
             new_fields.append(f)
             continue
         else:
-            f = field_cls(  # ruff: ignore[redefined-loop-name]
+            f = field_cls(  # ruff: ignore[redefined-for-or-with-target]
                 django_name=django_name,
                 description=description,
                 type_annotation=type_annotation,

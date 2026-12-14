@@ -252,7 +252,7 @@ class OptimizerStore:
         for p in self.prefetch_related:
             if isinstance(p, Callable):
                 assert_type(p, PrefetchCallable)
-                p = p(info)  # ruff: ignore[redefined-loop-name]
+                p = p(info)  # ruff: ignore[redefined-for-or-with-target]
 
             if isinstance(p, str):
                 prefetch_related.append(f"{prefix}{LOOKUP_SEP}{p}")
@@ -268,7 +268,7 @@ class OptimizerStore:
         for k, v in self.annotate.items():
             if isinstance(v, Callable):
                 assert_type(v, AnnotateCallable)
-                v = v(info)  # ruff: ignore[redefined-loop-name]
+                v = v(info)  # ruff: ignore[redefined-for-or-with-target]
             annotate[f"{prefix}{LOOKUP_SEP}{k}"] = v
 
         return self.__class__(
@@ -348,7 +348,7 @@ class OptimizerStore:
 
             if isinstance(p, Callable):
                 assert_type(p, PrefetchCallable)
-                p = p(strawberry_info)  # ruff: ignore[redefined-loop-name]
+                p = p(strawberry_info)  # ruff: ignore[redefined-for-or-with-target]
 
             path = p.prefetch_to
             existing = to_prefetch.get(path)
@@ -520,7 +520,7 @@ class OptimizerStore:
         for k, v in self.annotate.items():
             if isinstance(v, Callable):
                 assert_type(v, AnnotateCallable)
-                v = v(strawberry_info)  # ruff: ignore[redefined-loop-name]
+                v = v(strawberry_info)  # ruff: ignore[redefined-for-or-with-target]
             to_annotate[k] = v
 
         return qs.annotate(**to_annotate)

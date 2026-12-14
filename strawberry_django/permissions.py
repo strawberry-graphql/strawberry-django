@@ -257,7 +257,7 @@ def _desc(desc):
     return f"{desc}\n\n{_return_condition.strip()}"
 
 
-class DjangoNoPermission(Exception):  # ruff: ignore[error-suffix-on-exception-name]
+class DjangoNoPermission(Exception):  # ruff: ignore[exception-class-without-error-suffix]
     """Raise to identify that the user doesn't have perms for a given retval."""
 
 

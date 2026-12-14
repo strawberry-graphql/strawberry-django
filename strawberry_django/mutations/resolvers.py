@@ -122,7 +122,7 @@ def _parse_data(
                 if v.pk in {None, UNSET}:
                     related_field = cast("Field", get_model_fields(model).get(k))
                     related_model = related_field.related_model
-                    v = create(  # ruff: ignore[redefined-loop-name]
+                    v = create(  # ruff: ignore[redefined-for-or-with-target]
                         info,
                         cast("type[Model]", related_model),
                         v.data or {},
@@ -131,11 +131,11 @@ def _parse_data(
                         exclude_m2m=[related_field.name],
                     )
                 elif isinstance(v.pk, models.Model) and v.data:
-                    v = update(  # ruff: ignore[redefined-loop-name]
+                    v = update(  # ruff: ignore[redefined-for-or-with-target]
                         info, v.pk, v.data, key_attr=key_attr, full_clean=full_clean
                     )
                 else:
-                    v = v.pk  # ruff: ignore[redefined-loop-name]
+                    v = v.pk  # ruff: ignore[redefined-for-or-with-target]
 
             if k == "through_defaults" or not obj or getattr(obj, k) != v:
                 parsed_data[k] = v
@@ -307,7 +307,7 @@ def prepare_create_update(
                 # input, but `FileField.save_form_data` ignores None values. In that
                 # case we manually pass False which clears the file
                 # (but only if the instance is already saved and we are updating it)
-                value = False  # ruff: ignore[redefined-loop-name]
+                value = False  # ruff: ignore[redefined-for-or-with-target]
         elif isinstance(field, (ManyToManyField, ForeignObjectRel)):
             if name in exclude_m2m:
                 continue
@@ -319,7 +319,7 @@ def prepare_create_update(
             # We are using str here because strawberry.ID can't be used for isinstance
             (ParsedObject, str),
         ):
-            value, value_data = _parse_data(  # ruff: ignore[redefined-loop-name]
+            value, value_data = _parse_data(  # ruff: ignore[redefined-for-or-with-target]
                 info,
                 cast("type[Model]", field.related_model),
                 value,
@@ -327,11 +327,11 @@ def prepare_create_update(
                 full_clean=full_clean,
             )
             if value is None and not value_data:
-                value = None  # ruff: ignore[redefined-loop-name]
+                value = None  # ruff: ignore[redefined-for-or-with-target]
 
             # If foreign object is not found, then create it
             elif value in (None, UNSET):  # ruff: ignore[literal-membership]
-                value = create(  # ruff: ignore[redefined-loop-name]
+                value = create(  # ruff: ignore[redefined-for-or-with-target]
                     info,
                     field.related_model,
                     value_data,
