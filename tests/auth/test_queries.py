@@ -4,7 +4,7 @@ from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib import auth as django_auth
 from django.contrib.auth.models import Group
-from django.db.models import Count
+from django.db.models import Count, Prefetch, prefetch_related_objects
 from django.utils.functional import SimpleLazyObject
 
 import strawberry_django
@@ -149,6 +149,59 @@ def test_current_user_deferred_fields(user, context, django_assert_num_queries):
     assert not result.errors
     assert result.data == {"me": {"username": user.username, "groupCount": 0}}
     assert "username" in context.request.user.get_deferred_fields()
+
+
+@pytest.mark.parametrize("to_attr", [None, "cached_groups"])
+def test_current_user_refreshes_prefetch_hint(
+    user, context, django_assert_num_queries, to_attr
+):
+    lookup = Prefetch("groups", to_attr=to_attr) if to_attr else "groups"
+
+    @strawberry_django.type(django_auth.get_user_model())
+    class UserType:
+        @strawberry_django.field(prefetch_related=[lookup])
+        def group_names(self) -> list[str]:
+            groups = self.cached_groups if to_attr else self.groups.all()  # type: ignore
+            return [group.name for group in groups]
+
+    @strawberry.type
+    class Query:
+        me: UserType = auth.current_user()  # type: ignore
+
+    group = Group.objects.create(name="editors")
+    user.groups.add(group)
+    prefetch_related_objects([user], lookup)
+    Group.objects.filter(pk=group.pk).update(name="reviewers")
+    context.request.user = user
+
+    schema = strawberry.Schema(query=Query, extensions=[DjangoOptimizerExtension])
+    with django_assert_num_queries(1):
+        result = schema.execute_sync("{ me { groupNames } }", context_value=context)
+    assert not result.errors
+    assert result.data == {"me": {"groupNames": ["reviewers"]}}
+    with django_assert_num_queries(0):
+        cached = user.cached_groups if to_attr else user.groups.all()
+        assert [group.name for group in cached] == ["editors"]
+
+
+def test_current_user_deleted_before_annotation_lookup(user, context):
+    model = django_auth.get_user_model()
+
+    @strawberry_django.type(model)
+    class UserType:
+        group_count: int = strawberry_django.field(annotate=Count("groups"))
+
+    @strawberry.type
+    class Query:
+        me: UserType | None = auth.current_user()  # type: ignore
+
+    context.request.user = user
+    model.objects.filter(pk=user.pk).delete()
+    schema = strawberry.Schema(query=Query, extensions=[DjangoOptimizerExtension])
+    result = schema.execute_sync("{ me { groupCount } }", context_value=context)
+    assert result.data == {"me": None}
+    assert result.errors
+    assert "User is not logged in." in result.errors[0].message
 
 
 @pytest.mark.parametrize("nested_prefetch", [False, True])

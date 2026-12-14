@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from typing import TYPE_CHECKING
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db.models import Model, Prefetch, prefetch_related_objects
 from django.db.models.constants import LOOKUP_SEP
 from strawberry.types import Info
@@ -55,7 +55,10 @@ def _resolve_optimized_user(info: Info) -> UserType:
             result._state.fields_cache.pop(name, None)  # type: ignore
 
     if fetch_user:
-        row = queryset.prefetch_related(None).get(pk=user.pk)
+        try:
+            row = queryset.prefetch_related(None).get(pk=user.pk)
+        except ObjectDoesNotExist as exc:
+            raise ValidationError("User is not logged in.") from exc
         for name in result.get_deferred_fields() - row.get_deferred_fields():
             setattr(result, name, getattr(row, name))
         for name in annotations:
