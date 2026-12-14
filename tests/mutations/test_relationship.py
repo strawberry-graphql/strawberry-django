@@ -213,6 +213,16 @@ def test_link_reverse_one_to_one(tag_mutation, tag):
     assert user.tag == tag
 
 
+def test_empty_reverse_one_to_one_update(tag_mutation, tag):
+    result = tag_mutation(
+        "mutation Link($data: TagLinkInput!) { linkUser(data: $data) { id } }",
+        {"data": {"id": str(tag.pk), "user": {"set": None}}},
+    )
+    assert not result.errors
+    assert result.data == {"linkUser": {"id": str(tag.pk)}}
+    assert not models.User.objects.filter(tag=tag).exists()
+
+
 def test_invalid_reverse_one_to_one_rolls_back_parent(tag_mutation):
     result = tag_mutation(
         'mutation { createTag(data: {name: "staff", user: {name: ""}}) { id } }'
