@@ -1,6 +1,13 @@
 CHANGELOG
 =========
 
+0.99.4 - 2026-12-14
+-------------------
+
+Django fields reuse successful lazy type lookups during schema construction. This reduces startup work for schemas with many related types.
+
+This release was contributed by [@hzshashwat](https://github.com/hzshashwat) in [#1014](https://github.com/strawberry-graphql/strawberry-django/pull/1014)
+
 0.99.3 - 2026-12-13
 -------------------
 
