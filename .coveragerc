@@ -15,5 +15,6 @@ exclude_lines =
     @abc.abstractmethod
     assert_never
 omit =
+    benchmarks/*
     */migrations/*
     */tests/*
