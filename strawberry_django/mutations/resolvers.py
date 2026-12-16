@@ -476,7 +476,7 @@ def _create(
     instance = manager.create(**create_kwargs)
 
     for field, value in m2m:
-        update_m2m(info, instance, field, value, key_attr)
+        update_m2m(info, instance, field, value, key_attr, full_clean)
 
     return instance
 
@@ -635,23 +635,24 @@ def update_m2m(
     if value in (None, UNSET):  # ruff: ignore[literal-membership]
         return
 
-    # FIXME / NOTE:  Should this be here?
-    # The field can only be ManyToManyField | ForeignObjectRel according to the definition
-    # so why are there checks for OneTOneRel?
     if isinstance(field, OneToOneRel):
-        remote_field = field.remote_field
-        value, data = _parse_pk(value, remote_field.model, key_attr=key_attr)
-        if value is None:
-            value = getattr(instance, field.name)
-        else:
-            remote_field.save_form_data(value, instance)
-            value.save()
+        remote_field = field.field
+        related, data = _parse_pk(value, remote_field.model, key_attr=key_attr)
+        if related is None:
+            if not data:
+                return
+            accessor = field.get_accessor_name()
+            assert accessor is not None
+            related = getattr(instance, accessor, None)
 
-        # If data was passed to the field, update it recursively
-        if data:
-            update(info, value, data)
+        data = {**(data or {}), remote_field.name: instance}
+        if related is None:
+            create(
+                info, remote_field.model, data, key_attr=key_attr, full_clean=full_clean
+            )
+        else:
+            update(info, related, data, key_attr=key_attr, full_clean=full_clean)
         return
-    # END FIXME
 
     use_remove = True
     if isinstance(field, ManyToManyField):
