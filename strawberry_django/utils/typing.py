@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
     from django.contrib.auth.base_user import AbstractBaseUser
     from django.contrib.auth.models import AnonymousUser
-    from django.db.models import Prefetch
+    from django.db.models import Prefetch, QuerySet
 
     from strawberry_django.type import StrawberryDjangoDefinition
 
@@ -52,6 +52,24 @@ AnnotateCallable: TypeAlias = Callable[
     BaseExpression | Combinable,
 ]
 AnnotateType: TypeAlias = BaseExpression | Combinable | AnnotateCallable
+
+if TYPE_CHECKING:
+    # django-types doesn't have stubs for GenericPrefetch
+    class GenericPrefetch(Prefetch[Any]):
+        querysets: Sequence[QuerySet[Any] | None]
+
+        def __init__(
+            self,
+            lookup: str,
+            querysets: Sequence[QuerySet[Any] | None],
+            to_attr: str | None = None,
+        ) -> None:
+            super().__init__(lookup, to_attr=to_attr)
+
+else:
+    from django.contrib.contenttypes.prefetch import (
+        GenericPrefetch,  # ruff: ignore[unused-import]
+    )
 
 
 class WithStrawberryDjangoObjectDefinition(WithStrawberryObjectDefinition, Protocol):
