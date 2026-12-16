@@ -1896,6 +1896,7 @@ class DjangoOptimizerExtension(SchemaExtension):
             enable_select_related=self.enable_select_related,
             enable_prefetch_related=self.enable_prefetch_related,
             enable_annotate=self.enable_annotate_optimization,
+            enable_nested_relations_prefetch=self.enable_nested_relations_prefetch,
             prefetch_custom_queryset=self.prefetch_custom_queryset,
         )
         return optimize(qs, info, config=config, store=store)
