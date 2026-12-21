@@ -1,5 +1,8 @@
+import dataclasses
+import sys
 import textwrap
-from typing import Annotated
+from types import ModuleType
+from typing import Annotated, ClassVar
 
 import pytest
 import strawberry
@@ -417,6 +420,213 @@ def test_order_type():
             FilterOrderFieldResolver,
         ),
     ]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_inherited_order_fields(legacy, fruits):
+    @dataclasses.dataclass
+    class NameOrder:
+        name: auto
+        label: ClassVar[str] = "name"
+        hidden: auto
+        _: dataclasses.KW_ONLY
+        initial: dataclasses.InitVar[int] = 0
+
+    sugar = strawberry.field(name="sugar", default=strawberry.UNSET)
+
+    @dataclasses.dataclass
+    class SweetnessOrder:
+        sweetness: auto = sugar
+
+    original_type = dataclasses.fields(SweetnessOrder)[0].type
+    decorator = strawberry_django.order if legacy else strawberry_django.order_type
+
+    @decorator(models.Fruit)
+    class FruitOrder(NameOrder, SweetnessOrder):
+        id: auto
+        hidden: ClassVar[str] = "metadata"  # pyright: ignore[reportIncompatibleVariableOverride]
+
+    @strawberry_django.type(models.Fruit)
+    class Fruit:
+        name: auto
+
+    @strawberry.type
+    class Query:
+        fruit: list[Fruit] = (
+            strawberry_django.field(order=FruitOrder)
+            if legacy
+            else strawberry_django.field(ordering=FruitOrder)
+        )
+
+    schema = strawberry.Schema(query=Query)
+    argument = "order: {name: ASC}" if legacy else "ordering: [{name: ASC}]"
+    result = schema.execute_sync(f"{{ fruit({argument}) {{ name }} }}")
+    assert not result.errors
+    assert result.data == {
+        "fruit": [{"name": f.name} for f in sorted(fruits, key=lambda f: f.name)]
+    }
+    definition = get_object_definition(FruitOrder, strict=True)
+    assert {f.python_name for f in definition.fields} == {"name", "sweetness", "id"}
+    assert "sugar: Ordering" in str(schema)
+    assert all(
+        field.default is strawberry.UNSET for field in dataclasses.fields(FruitOrder)
+    )
+    assert dataclasses.fields(NameOrder)[0].type is auto
+    assert dataclasses.fields(SweetnessOrder)[0].type is original_type
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_order_method_replaces_inherited_field(legacy):
+    decorator = strawberry_django.order if legacy else strawberry_django.order_type
+
+    @decorator(models.Fruit)
+    class BaseOrder:
+        name: auto
+
+    @decorator(models.Fruit)
+    class ChildOrder(BaseOrder):
+        @strawberry_django.order_field
+        def name(self, value: auto, prefix: str):
+            return [value.resolve(f"{prefix}sweetness")]
+
+    replacement = get_object_definition(ChildOrder, strict=True).get_field("name")
+    assert isinstance(replacement, FilterOrderField)
+    assert replacement.filter_order_resolver is not None
+
+
+def test_legacy_order_keeps_mixin_default():
+    @dataclasses.dataclass
+    class Mixin:
+        name: Ordering = Ordering.ASC
+
+    @strawberry_django.order(models.Fruit)
+    class ChildOrder(Mixin):
+        sweetness: auto
+
+    assert ChildOrder().name is Ordering.ASC
+
+
+def test_classvar_masks_decorated_order_field():
+    @strawberry_django.order_type(models.Fruit)
+    class BaseOrder:
+        name: auto
+
+        @strawberry_django.order_field
+        def custom(self, value: auto, prefix: str):
+            return [value.resolve(f"{prefix}name")]
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(BaseOrder):
+        name: ClassVar[str] = "metadata"  # pyright: ignore[reportIncompatibleVariableOverride]
+        custom: ClassVar[str] = "custom metadata"  # pyright: ignore[reportIncompatibleVariableOverride]
+        sweetness: auto
+
+    assert get_object_definition(BaseOrder, strict=True).get_field("name")
+    child = get_object_definition(ChildOrder, strict=True)
+    assert child.get_field("name") is None
+    assert child.get_field("sweetness")
+    assert child.get_field("custom") is None
+    assert ChildOrder.custom == "custom metadata"
+
+
+def test_inherited_private_order_field():
+    @dataclasses.dataclass
+    class Mixin:
+        cache: strawberry.Private[int] = 0
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(Mixin):
+        name: auto
+
+    assert get_object_definition(ChildOrder, strict=True).get_field("cache") is None
+    assert ChildOrder(name=Ordering.ASC).cache == 0
+
+
+def test_inherited_nested_order_field_is_optional():
+    color_field = strawberry.field(default=strawberry.UNSET)
+
+    @dataclasses.dataclass
+    class Mixin:
+        color: _ColorOrder = color_field
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(Mixin):
+        name: auto
+
+    color = get_object_definition(ChildOrder, strict=True).get_field("color")
+    assert color
+    assert color.type == StrawberryOptional(_ColorOrder)
+
+
+def test_inherited_order_graphql_type():
+    @strawberry_django.order_type(models.Fruit)
+    class BaseOrder:
+        color: auto = strawberry.field(
+            graphql_type=_ColorOrder | None, default=strawberry.UNSET
+        )
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(BaseOrder):
+        name: auto
+
+    color = get_object_definition(ChildOrder, strict=True).get_field("color")
+    assert color
+    assert color.type == StrawberryOptional(_ColorOrder)
+
+
+def test_inherited_order_forward_reference(monkeypatch):
+    module = ModuleType("order_mixins")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    @dataclasses.dataclass
+    class ColorMixin:
+        color: "NestedColorOrder"
+
+    ColorMixin.__module__ = module.__name__
+
+    @strawberry_django.order_type(models.Fruit)
+    class FruitOrder(ColorMixin):
+        name: auto
+
+    @strawberry_django.order_type(models.Color)
+    class NestedColorOrder:
+        name: auto
+
+    monkeypatch.setattr(module, "NestedColorOrder", NestedColorOrder, raising=False)
+
+    @strawberry.type
+    class Query:
+        fruit: list[Fruit] = strawberry_django.field(ordering=FruitOrder)
+
+    assert "color: NestedColorOrder" in str(strawberry.Schema(query=Query))
+
+
+def test_order_subclass_can_override_an_inherited_field():
+    @strawberry_django.order_type(models.Fruit)
+    class BaseOrder:
+        name: auto = strawberry.field(name="fruitName", default=strawberry.UNSET)
+
+        @strawberry_django.order_field
+        def reverse_name(self, value: auto, prefix: str):
+            return [value.resolve(f"{prefix}name")]
+
+    @strawberry_django.order_type(models.Fruit)
+    class FruitOrder(BaseOrder):
+        name: auto = strawberry.field(name="label", default=strawberry.UNSET)
+
+    base = get_object_definition(BaseOrder, strict=True)
+    child = get_object_definition(FruitOrder, strict=True)
+    base_name = base.get_field("name")
+    child_name = child.get_field("name")
+    assert base_name
+    assert base_name.graphql_name == "fruitName"
+    assert child_name
+    assert child_name.graphql_name == "label"
+    base_method = base.get_field("reverse_name")
+    child_method = child.get_field("reverse_name")
+    assert isinstance(base_method, FilterOrderField)
+    assert isinstance(child_method, FilterOrderField)
+    assert child_method.filter_order_resolver is base_method.filter_order_resolver
 
 
 def test_order_nulls(query, db, fruits):
