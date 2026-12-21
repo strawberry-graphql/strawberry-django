@@ -752,6 +752,18 @@ class StrawberryOffsetPaginatedExtension(FieldExtension):
         return forwarded_kwargs
 
 
+if TYPE_CHECKING:
+
+    class UnresolvedDjangoField(Any):
+        """A field created without a resolver.
+
+        It can be assigned to any annotation, as in `name: str = field()`, and calling
+        it as a decorator returns the field.
+        """
+
+        def __call__(self, resolver: _RESOLVER_TYPE[Any]) -> StrawberryDjangoField: ...
+
+
 @overload
 def field(
     *,
@@ -809,7 +821,7 @@ def field(
     annotate: TypeOrMapping[AnnotateType] | None = None,
     disable_optimization: bool = False,
     queryset: models.QuerySet | None = None,
-) -> Any: ...
+) -> UnresolvedDjangoField: ...
 
 
 @overload
@@ -1017,7 +1029,7 @@ def connection(
     annotate: TypeOrMapping[AnnotateType] | None = None,
     disable_optimization: bool = False,
     queryset: models.QuerySet | None = None,
-) -> Any: ...
+) -> UnresolvedDjangoField: ...
 
 
 @overload
@@ -1047,7 +1059,7 @@ def connection(
     prefetch_related: TypeOrSequence[PrefetchType] | None = None,
     annotate: TypeOrMapping[AnnotateType] | None = None,
     disable_optimization: bool = False,
-) -> Any: ...
+) -> UnresolvedDjangoField: ...
 
 
 def connection(
@@ -1208,7 +1220,7 @@ def offset_paginated(
     annotate: TypeOrMapping[AnnotateType] | None = None,
     disable_optimization: bool = False,
     queryset: models.QuerySet | None = None,
-) -> Any: ...
+) -> UnresolvedDjangoField: ...
 
 
 @overload
@@ -1237,7 +1249,7 @@ def offset_paginated(
     prefetch_related: TypeOrSequence[PrefetchType] | None = None,
     annotate: TypeOrMapping[AnnotateType] | None = None,
     disable_optimization: bool = False,
-) -> Any: ...
+) -> UnresolvedDjangoField: ...
 
 
 def offset_paginated(

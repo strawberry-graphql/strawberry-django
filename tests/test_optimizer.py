@@ -1833,16 +1833,16 @@ def test_query_with_optimizer_paginated_prefetch():
     @strawberry_django.type(Milestone, pagination=True)
     class MilestoneTypeWithNestedPrefetch:
         @strawberry_django.field()
-        def name(self, info: Info) -> str:
-            return self.name
+        def name(self, root: Milestone, info: Info) -> str:
+            return root.name
 
     @strawberry_django.type(
         Project,
     )
     class ProjectTypeWithPrefetch:
         @strawberry_django.field()
-        def name(self, info: Info) -> str:
-            return self.name
+        def name(self, root: Project, info: Info) -> str:
+            return root.name
 
         milestones: list[MilestoneTypeWithNestedPrefetch]
 

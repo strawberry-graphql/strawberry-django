@@ -1,6 +1,7 @@
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
 from typing import (
+    TYPE_CHECKING,
     Any,
     Literal,
     TypeVar,
@@ -23,6 +24,20 @@ from .fields import (
 from .types import FullCleanOptions
 
 _T = TypeVar("_T")
+
+
+if TYPE_CHECKING:
+
+    class UnresolvedDjangoMutation(Any):
+        """A mutation created without a resolver.
+
+        It can be assigned to any annotation, as in `name: str = mutation()`, and calling
+        it as a decorator returns the field.
+        """
+
+        def __call__(
+            self, resolver: StrawberryResolver | Callable | staticmethod | classmethod
+        ) -> DjangoMutationBase: ...
 
 
 @overload
@@ -63,7 +78,7 @@ def mutation(
     graphql_type: Any | None = None,
     extensions: list[FieldExtension] | None = None,
     handle_django_errors: bool | None = None,
-) -> Any: ...
+) -> "UnresolvedDjangoMutation": ...
 
 
 @overload
@@ -169,7 +184,7 @@ def input_mutation(
     graphql_type: Any | None = None,
     extensions: list[FieldExtension] | None = None,
     handle_django_errors: bool | None = None,
-) -> Any: ...
+) -> "UnresolvedDjangoMutation": ...
 
 
 @overload
