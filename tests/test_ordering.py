@@ -492,6 +492,34 @@ def test_order_method_replaces_inherited_field(legacy):
     assert replacement.filter_order_resolver is not None
 
 
+def test_legacy_order_keeps_mixin_default():
+    @dataclasses.dataclass
+    class Mixin:
+        name: Ordering = Ordering.ASC
+
+    @strawberry_django.order(models.Fruit)
+    class ChildOrder(Mixin):
+        sweetness: auto
+
+    assert ChildOrder().name is Ordering.ASC
+
+
+def test_classvar_masks_decorated_order_field():
+    @strawberry_django.order_type(models.Fruit)
+    class BaseOrder:
+        name: auto
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(BaseOrder):
+        name: ClassVar[str] = "metadata"  # pyright: ignore[reportIncompatibleVariableOverride]
+        sweetness: auto
+
+    assert get_object_definition(BaseOrder, strict=True).get_field("name")
+    child = get_object_definition(ChildOrder, strict=True)
+    assert child.get_field("name") is None
+    assert child.get_field("sweetness")
+
+
 def test_inherited_private_order_field():
     @dataclasses.dataclass
     class Mixin:

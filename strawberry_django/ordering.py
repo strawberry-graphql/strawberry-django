@@ -19,7 +19,7 @@ from django.db.models import F, OrderBy, QuerySet
 from graphql.language.ast import ObjectValueNode
 from strawberry import UNSET
 from strawberry.annotation import StrawberryAnnotation
-from strawberry.types import has_object_definition
+from strawberry.types import get_object_definition, has_object_definition
 from strawberry.types.base import WithStrawberryObjectDefinition
 from strawberry.types.field import StrawberryField, field
 from strawberry.types.private import is_private
@@ -401,14 +401,17 @@ def order_type(
     def wrapper(cls):
         # Resolve inherited annotations in the module where each was declared.
         annotations = {}
+        classvars = set()
         for base in reversed(cls.__mro__):
             if base is not cls and not dataclasses.is_dataclass(base):
                 continue
             namespace = sys.modules[base.__module__].__dict__
             for field_name, value in get_annotations(base).items():
                 if is_classvar(cast("type", base), value):
+                    classvars.add(field_name)
                     annotations.pop(field_name, None)
                 else:
+                    classvars.discard(field_name)
                     annotations[field_name] = (
                         base,
                         StrawberryAnnotation(value, namespace=namespace),
@@ -421,8 +424,12 @@ def order_type(
                 continue
 
             field_ = cls.__dict__.get(fname)
-            if origin is not cls and isinstance(field_, StrawberryField):
-                continue
+            if origin is not cls:
+                if isinstance(field_, StrawberryField):
+                    continue
+                # Legacy inputs already inherit typed fields and their defaults.
+                if not one_of and not is_auto(type_):
+                    continue
 
             if is_auto(type_):
                 type_ = Ordering
@@ -447,13 +454,20 @@ def order_type(
             elif not isinstance(field_, StrawberryField):
                 setattr(cls, fname, UNSET)
 
-        return strawberry.input(
+        result = strawberry.input(
             cls,
             name=name,
             one_of=one_of,
             description=description,
             directives=directives,
         )
+        if classvars:
+            # Strawberry also inherits fields from decorated base definitions.
+            definition = get_object_definition(result, strict=True)
+            definition.fields = [
+                f for f in definition.fields if f.python_name not in classvars
+            ]
+        return result
 
     return wrapper
 
