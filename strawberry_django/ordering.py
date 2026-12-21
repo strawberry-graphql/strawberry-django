@@ -20,6 +20,7 @@ from strawberry import UNSET
 from strawberry.types import has_object_definition
 from strawberry.types.base import WithStrawberryObjectDefinition
 from strawberry.types.field import StrawberryField, field
+from strawberry.types.private import is_private
 from strawberry.types.unset import UnsetType
 from strawberry.utils.str_converters import to_camel_case
 from typing_extensions import Self, dataclass_transform, deprecated, get_annotations
@@ -408,11 +409,17 @@ def order_type(
         cls.__annotations__ = declared.copy()
         for fname, annotation in get_strawberry_annotations(cls).items():
             type_ = annotation.annotation
+            if is_private(type_):
+                continue
+
+            field_ = cls.__dict__.get(fname)
+            if fname not in declared and isinstance(field_, StrawberryField):
+                continue
+
             if is_auto(type_):
                 type_ = Ordering
 
             cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
-            field_ = cls.__dict__.get(fname)
             if fname not in declared:
                 base, base_field = inherited_fields[fname]
                 field_ = (
@@ -421,7 +428,13 @@ def order_type(
                     else field(default=UNSET)
                 )
                 field_.origin = base
-                field_.type_annotation = None
+                # Plain dataclasses store the raw annotation on the field.
+                # Strawberry inputs may already have an explicit GraphQL type.
+                if not has_object_definition(base) or (
+                    field_.type_annotation
+                    and is_auto(field_.type_annotation.annotation)
+                ):
+                    field_.type_annotation = None
                 setattr(cls, fname, field_)
             elif not isinstance(field_, StrawberryField):
                 setattr(cls, fname, UNSET)

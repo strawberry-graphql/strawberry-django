@@ -473,6 +473,70 @@ def test_inherited_order_fields(legacy, fruits):
     assert dataclasses.fields(SweetnessOrder)[0].type is original_type
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_order_method_replaces_inherited_field(legacy):
+    decorator = strawberry_django.order if legacy else strawberry_django.order_type
+
+    @decorator(models.Fruit)
+    class BaseOrder:
+        name: auto
+
+    @decorator(models.Fruit)
+    class ChildOrder(BaseOrder):
+        @strawberry_django.order_field
+        def name(self, value: auto, prefix: str):
+            return [value.resolve(f"{prefix}sweetness")]
+
+    replacement = get_object_definition(ChildOrder, strict=True).get_field("name")
+    assert isinstance(replacement, FilterOrderField)
+    assert replacement.filter_order_resolver is not None
+
+
+def test_inherited_private_order_field():
+    @dataclasses.dataclass
+    class Mixin:
+        cache: strawberry.Private[int] = 0
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(Mixin):
+        name: auto
+
+    assert get_object_definition(ChildOrder, strict=True).get_field("cache") is None
+    assert ChildOrder(name=Ordering.ASC).cache == 0
+
+
+def test_inherited_nested_order_field_is_optional():
+    color_field = strawberry.field(default=strawberry.UNSET)
+
+    @dataclasses.dataclass
+    class Mixin:
+        color: _ColorOrder = color_field
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(Mixin):
+        name: auto
+
+    color = get_object_definition(ChildOrder, strict=True).get_field("color")
+    assert color
+    assert color.type == StrawberryOptional(_ColorOrder)
+
+
+def test_inherited_order_graphql_type():
+    @strawberry_django.order_type(models.Fruit)
+    class BaseOrder:
+        color: auto = strawberry.field(
+            graphql_type=_ColorOrder | None, default=strawberry.UNSET
+        )
+
+    @strawberry_django.order_type(models.Fruit)
+    class ChildOrder(BaseOrder):
+        name: auto
+
+    color = get_object_definition(ChildOrder, strict=True).get_field("color")
+    assert color
+    assert color.type == StrawberryOptional(_ColorOrder)
+
+
 def test_inherited_order_forward_reference(monkeypatch):
     module = ModuleType("order_mixins")
     monkeypatch.setitem(sys.modules, module.__name__, module)
