@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import enum
+import sys
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -17,12 +18,14 @@ import strawberry
 from django.db.models import F, OrderBy, QuerySet
 from graphql.language.ast import ObjectValueNode
 from strawberry import UNSET
+from strawberry.annotation import StrawberryAnnotation
 from strawberry.types import has_object_definition
 from strawberry.types.base import WithStrawberryObjectDefinition
 from strawberry.types.field import StrawberryField, field
 from strawberry.types.private import is_private
 from strawberry.types.unset import UnsetType
 from strawberry.utils.str_converters import to_camel_case
+from strawberry.utils.typing import is_classvar
 from typing_extensions import Self, dataclass_transform, deprecated, get_annotations
 
 from strawberry_django.fields.base import StrawberryDjangoFieldBase
@@ -32,7 +35,6 @@ from strawberry_django.fields.filter_order import (
     FilterOrderFieldResolver,
 )
 from strawberry_django.utils.typing import (
-    get_strawberry_annotations,
     get_type_from_lazy_annotation,
     is_auto,
     unwrap_type,
@@ -397,40 +399,46 @@ def order_type(
     directives: Sequence[object] | None = (),
 ) -> Callable[[_T], _T]:
     def wrapper(cls):
-        declared = get_annotations(cls)
-        inherited_fields = {}
-        for base in reversed(cls.__mro__[1:]):
-            if dataclasses.is_dataclass(base):
-                for field_name in get_annotations(base):
-                    inherited_fields[field_name] = (
+        # Resolve inherited annotations in the module where each was declared.
+        annotations = {}
+        for base in reversed(cls.__mro__):
+            if base is not cls and not dataclasses.is_dataclass(base):
+                continue
+            namespace = sys.modules[base.__module__].__dict__
+            for field_name, value in get_annotations(base).items():
+                if is_classvar(cast("type", base), value):
+                    annotations.pop(field_name, None)
+                else:
+                    annotations[field_name] = (
                         base,
-                        base.__dataclass_fields__.get(field_name),
+                        StrawberryAnnotation(value, namespace=namespace),
                     )
-        cls.__annotations__ = declared.copy()
-        for fname, annotation in get_strawberry_annotations(cls).items():
+
+        cls.__annotations__ = get_annotations(cls).copy()
+        for fname, (origin, annotation) in annotations.items():
             type_ = annotation.annotation
             if is_private(type_):
                 continue
 
             field_ = cls.__dict__.get(fname)
-            if fname not in declared and isinstance(field_, StrawberryField):
+            if origin is not cls and isinstance(field_, StrawberryField):
                 continue
 
             if is_auto(type_):
                 type_ = Ordering
 
             cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
-            if fname not in declared:
-                base, base_field = inherited_fields[fname]
+            if origin is not cls:
+                base_field = origin.__dataclass_fields__.get(fname)
                 field_ = (
                     copy.copy(base_field)
                     if isinstance(base_field, StrawberryField)
                     else field(default=UNSET)
                 )
-                field_.origin = base
+                field_.origin = origin
                 # Plain dataclasses store the raw annotation on the field.
                 # Strawberry inputs may already have an explicit GraphQL type.
-                if not has_object_definition(base) or (
+                if not has_object_definition(origin) or (
                     field_.type_annotation
                     and is_auto(field_.type_annotation.annotation)
                 ):
