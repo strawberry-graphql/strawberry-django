@@ -429,6 +429,8 @@ def test_inherited_order_fields(legacy, fruits):
         name: auto
         label: ClassVar[str] = "name"
         hidden: auto
+        _: dataclasses.KW_ONLY
+        initial: dataclasses.InitVar[int] = 0
 
     sugar = strawberry.field(name="sugar", default=strawberry.UNSET)
 
@@ -509,15 +511,22 @@ def test_classvar_masks_decorated_order_field():
     class BaseOrder:
         name: auto
 
+        @strawberry_django.order_field
+        def custom(self, value: auto, prefix: str):
+            return [value.resolve(f"{prefix}name")]
+
     @strawberry_django.order_type(models.Fruit)
     class ChildOrder(BaseOrder):
         name: ClassVar[str] = "metadata"  # pyright: ignore[reportIncompatibleVariableOverride]
+        custom: ClassVar[str] = "custom metadata"  # pyright: ignore[reportIncompatibleVariableOverride]
         sweetness: auto
 
     assert get_object_definition(BaseOrder, strict=True).get_field("name")
     child = get_object_definition(ChildOrder, strict=True)
     assert child.get_field("name") is None
     assert child.get_field("sweetness")
+    assert child.get_field("custom") is None
+    assert ChildOrder.custom == "custom metadata"
 
 
 def test_inherited_private_order_field():

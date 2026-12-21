@@ -405,20 +405,24 @@ def order_type(
         for base in reversed(cls.__mro__):
             if base is not cls and not dataclasses.is_dataclass(base):
                 continue
+            fields = (
+                {f.name: f for f in dataclasses.fields(base)} if base is not cls else {}
+            )
             namespace = sys.modules[base.__module__].__dict__
             for field_name, value in get_annotations(base).items():
                 if is_classvar(cast("type", base), value):
                     classvars.add(field_name)
                     annotations.pop(field_name, None)
-                else:
+                elif base is cls or field_name in fields:
                     classvars.discard(field_name)
                     annotations[field_name] = (
                         base,
+                        fields.get(field_name),
                         StrawberryAnnotation(value, namespace=namespace),
                     )
 
         cls.__annotations__ = get_annotations(cls).copy()
-        for fname, (origin, annotation) in annotations.items():
+        for fname, (origin, base_field, annotation) in annotations.items():
             type_ = annotation.annotation
             if is_private(type_):
                 continue
@@ -436,7 +440,6 @@ def order_type(
 
             cls.__annotations__[fname] = Optional[type_]  # ruff: ignore[non-pep604-annotation-optional]
             if origin is not cls:
-                base_field = origin.__dataclass_fields__.get(fname)
                 field_ = (
                     copy.copy(base_field)
                     if isinstance(base_field, StrawberryField)
