@@ -42,6 +42,7 @@ enum = ["django-choices-field>=2.2.2"]
 polymorphic = ["django-polymorphic>=4.0.0"]
 
 [dependency-groups]
+benchmark = ["pytest-codspeed>=5.1.0"]
 dev = [
   "channels>=3.0.5",
   "django-choices-field>=3.1.0",
